@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `err`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_tag`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `err`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_tag`, `with_session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -402,6 +402,127 @@ Future<BridgeBackupSummary> restoreBackupWithRecovery({
   phrase: phrase,
 );
 
+Future<List<BridgeSecret>> listSecrets({
+  required BigInt handle,
+  required String collectionId,
+  required bool includeDeleted,
+}) => RustLib.instance.api.crateApiListSecrets(
+  handle: handle,
+  collectionId: collectionId,
+  includeDeleted: includeDeleted,
+);
+
+Future<BridgeSecret> createSecret({
+  required BigInt handle,
+  required String collectionId,
+  required String folderId,
+  required String kind,
+  required String title,
+  required String username,
+  required String value,
+  required String url,
+  required String notes,
+  required PlatformInt64 expiry,
+}) => RustLib.instance.api.crateApiCreateSecret(
+  handle: handle,
+  collectionId: collectionId,
+  folderId: folderId,
+  kind: kind,
+  title: title,
+  username: username,
+  value: value,
+  url: url,
+  notes: notes,
+  expiry: expiry,
+);
+
+Future<BridgeSecret> updateSecret({
+  required BigInt handle,
+  required String secretId,
+  required String folderId,
+  required String kind,
+  required String title,
+  required String username,
+  required String value,
+  required String url,
+  required String notes,
+  required PlatformInt64 expiry,
+}) => RustLib.instance.api.crateApiUpdateSecret(
+  handle: handle,
+  secretId: secretId,
+  folderId: folderId,
+  kind: kind,
+  title: title,
+  username: username,
+  value: value,
+  url: url,
+  notes: notes,
+  expiry: expiry,
+);
+
+/// Re-authenticates with the passphrase and returns the secret's plaintext value.
+Future<String> revealSecret({
+  required BigInt handle,
+  required String secretId,
+  required String passphrase,
+}) => RustLib.instance.api.crateApiRevealSecret(
+  handle: handle,
+  secretId: secretId,
+  passphrase: passphrase,
+);
+
+Future<void> deleteSecret({required BigInt handle, required String secretId}) =>
+    RustLib.instance.api.crateApiDeleteSecret(
+      handle: handle,
+      secretId: secretId,
+    );
+
+Future<void> restoreSecret({
+  required BigInt handle,
+  required String secretId,
+}) => RustLib.instance.api.crateApiRestoreSecret(
+  handle: handle,
+  secretId: secretId,
+);
+
+Future<void> purgeSecret({required BigInt handle, required String secretId}) =>
+    RustLib.instance.api.crateApiPurgeSecret(
+      handle: handle,
+      secretId: secretId,
+    );
+
+Future<void> addItemTag({
+  required BigInt handle,
+  required String itemType,
+  required String itemId,
+  required String tagId,
+}) => RustLib.instance.api.crateApiAddItemTag(
+  handle: handle,
+  itemType: itemType,
+  itemId: itemId,
+  tagId: tagId,
+);
+
+Future<void> removeItemTag({
+  required BigInt handle,
+  required String itemType,
+  required String itemId,
+  required String tagId,
+}) => RustLib.instance.api.crateApiRemoveItemTag(
+  handle: handle,
+  itemType: itemType,
+  itemId: itemId,
+  tagId: tagId,
+);
+
+Future<List<BridgeItemTag>> listItemTags({
+  required BigInt handle,
+  required String collectionId,
+}) => RustLib.instance.api.crateApiListItemTags(
+  handle: handle,
+  collectionId: collectionId,
+);
+
 class BridgeBackupInfo {
   final String destination;
   final PlatformInt64 bytes;
@@ -594,6 +715,30 @@ class BridgeFolder {
           name == other.name;
 }
 
+class BridgeItemTag {
+  final String itemType;
+  final String itemId;
+  final String tagId;
+
+  const BridgeItemTag({
+    required this.itemType,
+    required this.itemId,
+    required this.tagId,
+  });
+
+  @override
+  int get hashCode => itemType.hashCode ^ itemId.hashCode ^ tagId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeItemTag &&
+          runtimeType == other.runtimeType &&
+          itemType == other.itemType &&
+          itemId == other.itemId &&
+          tagId == other.tagId;
+}
+
 class BridgeNote {
   final String id;
   final String collectionId;
@@ -677,6 +822,69 @@ class BridgeSearchHit {
           itemType == other.itemType &&
           itemId == other.itemId &&
           title == other.title;
+}
+
+class BridgeSecret {
+  final String id;
+  final String collectionId;
+  final String folderId;
+  final String kind;
+  final String title;
+  final String username;
+  final String url;
+  final String notes;
+  final PlatformInt64 expiry;
+  final PlatformInt64 deletedAt;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const BridgeSecret({
+    required this.id,
+    required this.collectionId,
+    required this.folderId,
+    required this.kind,
+    required this.title,
+    required this.username,
+    required this.url,
+    required this.notes,
+    required this.expiry,
+    required this.deletedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      collectionId.hashCode ^
+      folderId.hashCode ^
+      kind.hashCode ^
+      title.hashCode ^
+      username.hashCode ^
+      url.hashCode ^
+      notes.hashCode ^
+      expiry.hashCode ^
+      deletedAt.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeSecret &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          collectionId == other.collectionId &&
+          folderId == other.folderId &&
+          kind == other.kind &&
+          title == other.title &&
+          username == other.username &&
+          url == other.url &&
+          notes == other.notes &&
+          expiry == other.expiry &&
+          deletedAt == other.deletedAt &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
 }
 
 class BridgeStorageUsage {

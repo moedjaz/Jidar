@@ -4,7 +4,7 @@ import 'models.dart';
 
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
-abstract class VaultBackend implements VaultBackupBackend, VaultTagBackend {
+abstract class VaultBackend implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -85,4 +85,40 @@ abstract class VaultTagBackend {
   Future<void> addNoteTag(int handle, String noteId, String tagId);
   Future<void> removeNoteTag(int handle, String noteId, String tagId);
   Future<List<NoteTag>> listNoteTags(int handle, String collectionId);
+  Future<void> addItemTag(int handle, String itemType, String itemId, String tagId);
+  Future<void> removeItemTag(int handle, String itemType, String itemId, String tagId);
+  Future<List<ItemTag>> listItemTags(int handle, String collectionId);
+}
+
+/// Secrets manager operations.
+abstract class VaultSecretBackend {
+  Future<List<VaultSecret>> listSecrets(int handle, String collectionId, {bool includeDeleted = false});
+  Future<VaultSecret> createSecret(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+  });
+  Future<VaultSecret> updateSecret(
+    int handle,
+    String secretId, {
+    required String folderId,
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+  });
+  Future<String> revealSecret(int handle, String secretId, String passphrase);
+  Future<void> deleteSecret(int handle, String secretId);
+  Future<void> restoreSecret(int handle, String secretId);
+  Future<void> purgeSecret(int handle, String secretId);
 }

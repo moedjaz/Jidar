@@ -57,7 +57,7 @@ impl Session {
 
         let mut file_stmt = conn
             .prepare(
-                "SELECT f.id, f.name FROM fts_files f JOIN files t ON t.id = f.item_id
+                "SELECT t.id, t.name FROM fts_files f JOIN files t ON t.id = f.item_id
                  WHERE fts_files MATCH ?1 AND f.collection_id = ?2 AND t.deleted_at IS NULL
                  ORDER BY t.updated_at DESC LIMIT 50",
             )
@@ -72,6 +72,28 @@ impl Session {
             let title = open_text(&meta_key, &meta_aad(self.vault_id(), "files", "name", &id), &name_blob)?;
             hits.push(SearchHit {
                 item_type: "file".into(),
+                item_id: id,
+                title,
+            });
+        }
+
+        let mut secret_stmt = conn
+            .prepare(
+                "SELECT s.id, s.title FROM fts_secrets f JOIN secrets s ON s.id = f.item_id
+                 WHERE fts_secrets MATCH ?1 AND f.collection_id = ?2 AND s.deleted_at IS NULL
+                 ORDER BY s.updated_at DESC LIMIT 50",
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let secret_rows = secret_stmt
+            .query_map(params![match_expr, collection_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        for row in secret_rows {
+            let (id, title_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
+            let title = open_text(&meta_key, &meta_aad(self.vault_id(), "secrets", "title", &id), &title_blob)?;
+            hits.push(SearchHit {
+                item_type: "secret".into(),
                 item_id: id,
                 title,
             });

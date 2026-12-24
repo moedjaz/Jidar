@@ -127,3 +127,61 @@ impl Session {
         Ok(out)
     }
 }
+
+impl Session {
+    fn item_collection(&self, item_type: &str, item_id: &str) -> Result<String> {
+        let sql = match item_type {
+            "note" => "SELECT collection_id FROM notes WHERE id = ?1",
+            "secret" => "SELECT collection_id FROM secrets WHERE id = ?1",
+            "file" => "SELECT collection_id FROM files WHERE id = ?1",
+            "link" => "SELECT collection_id FROM links WHERE id = ?1",
+            _ => return Err(JidarError::NotFound(format!("{item_type} {item_id}"))),
+        };
+        self.conn()?
+            .query_row(sql, params![item_id], |r| r.get::<_, String>(0))
+            .map_err(|_| JidarError::NotFound(format!("{item_type} {item_id}")))
+    }
+
+    /// Attaches a tag to a note, secret, file or link (idempotent).
+    pub fn add_item_tag(&self, item_type: &str, item_id: &str, tag_id: &str) -> Result<()> {
+        let collection_id = self.item_collection(item_type, item_id)?;
+        let conn = self.conn()?;
+        let _: String = conn
+            .query_row("SELECT collection_id FROM tags WHERE id = ?1", params![tag_id], |r| r.get(0))
+            .map_err(|_| JidarError::NotFound(format!("tag {tag_id}")))?;
+        conn.execute(
+            "INSERT OR REPLACE INTO item_tags (tag_id, item_type, item_id, collection_id) VALUES (?1, ?2, ?3, ?4)",
+            params![tag_id, item_type, item_id, collection_id],
+        )
+        .map_err(|e| JidarError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn remove_item_tag(&self, item_type: &str, item_id: &str, tag_id: &str) -> Result<()> {
+        self.conn()?
+            .execute(
+                "DELETE FROM item_tags WHERE item_type = ?1 AND item_id = ?2 AND tag_id = ?3",
+                params![item_type, item_id, tag_id],
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Every `(item_type, item_id, tag_id)` triple in a collection.
+    pub fn list_item_tags(&self, collection_id: &str) -> Result<Vec<(String, String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT item_type, item_id, tag_id FROM item_tags WHERE collection_id = ?1")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![collection_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            })
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+}

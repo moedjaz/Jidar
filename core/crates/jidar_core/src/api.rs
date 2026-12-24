@@ -546,3 +546,141 @@ pub fn restore_backup_with_recovery(
         .map(to_bridge_backup_summary)
         .map_err(err)
 }
+
+#[derive(Clone, Debug)]
+pub struct BridgeSecret {
+    pub id: String,
+    pub collection_id: String,
+    pub folder_id: String,
+    pub kind: String,
+    pub title: String,
+    pub username: String,
+    pub url: String,
+    pub notes: String,
+    pub expiry: i64,
+    pub deleted_at: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeItemTag {
+    pub item_type: String,
+    pub item_id: String,
+    pub tag_id: String,
+}
+
+fn to_bridge_secret(s: crate::secrets::Secret) -> BridgeSecret {
+    BridgeSecret {
+        id: s.id,
+        collection_id: s.collection_id,
+        folder_id: s.folder_id.unwrap_or_default(),
+        kind: s.kind,
+        title: s.title,
+        username: s.username,
+        url: s.url,
+        notes: s.notes,
+        expiry: s.expiry.unwrap_or(0),
+        deleted_at: s.deleted_at.unwrap_or(0),
+        created_at: s.created_at,
+        updated_at: s.updated_at,
+    }
+}
+
+pub fn list_secrets(
+    handle: u64,
+    collection_id: String,
+    include_deleted: bool,
+) -> Result<Vec<BridgeSecret>, String> {
+    with_session(handle, |s| s.list_secrets(&collection_id, include_deleted))
+        .map(|list| list.into_iter().map(to_bridge_secret).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_secret(
+    handle: u64,
+    collection_id: String,
+    folder_id: String,
+    kind: String,
+    title: String,
+    username: String,
+    value: String,
+    url: String,
+    notes: String,
+    expiry: i64,
+) -> Result<BridgeSecret, String> {
+    with_session(handle, |s| {
+        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        let exp = if expiry > 0 { Some(expiry) } else { None };
+        s.create_secret(&collection_id, folder, &kind, &title, &username, &value, &url, &notes, exp)
+    })
+    .map(to_bridge_secret)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_secret(
+    handle: u64,
+    secret_id: String,
+    folder_id: String,
+    kind: String,
+    title: String,
+    username: String,
+    value: String,
+    url: String,
+    notes: String,
+    expiry: i64,
+) -> Result<BridgeSecret, String> {
+    with_session(handle, |s| {
+        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        let exp = if expiry > 0 { Some(expiry) } else { None };
+        s.update_secret(&secret_id, folder, &kind, &title, &username, &value, &url, &notes, exp)
+    })
+    .map(to_bridge_secret)
+}
+
+/// Re-authenticates with the passphrase and returns the secret's plaintext value.
+pub fn reveal_secret(handle: u64, secret_id: String, passphrase: String) -> Result<String, String> {
+    with_session(handle, |s| s.reveal_secret(&secret_id, &passphrase))
+}
+
+pub fn delete_secret(handle: u64, secret_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_secret(&secret_id))
+}
+
+pub fn restore_secret(handle: u64, secret_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.restore_secret(&secret_id))
+}
+
+pub fn purge_secret(handle: u64, secret_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.purge_secret(&secret_id))
+}
+
+pub fn add_item_tag(
+    handle: u64,
+    item_type: String,
+    item_id: String,
+    tag_id: String,
+) -> Result<(), String> {
+    with_session(handle, |s| s.add_item_tag(&item_type, &item_id, &tag_id))
+}
+
+pub fn remove_item_tag(
+    handle: u64,
+    item_type: String,
+    item_id: String,
+    tag_id: String,
+) -> Result<(), String> {
+    with_session(handle, |s| s.remove_item_tag(&item_type, &item_id, &tag_id))
+}
+
+pub fn list_item_tags(handle: u64, collection_id: String) -> Result<Vec<BridgeItemTag>, String> {
+    with_session(handle, |s| s.list_item_tags(&collection_id)).map(|list| {
+        list.into_iter()
+            .map(|(item_type, item_id, tag_id)| BridgeItemTag {
+                item_type,
+                item_id,
+                tag_id,
+            })
+            .collect()
+    })
+}

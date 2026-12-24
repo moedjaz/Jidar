@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../backend.dart';
 import '../models.dart';
 
-enum VaultSection { files, notes, favourites, deleted, search, settings }
+enum VaultSection { files, notes, secrets, favourites, deleted, search, settings }
 
 enum ItemViewMode { list, grid }
 
@@ -41,6 +41,9 @@ class VaultController extends ChangeNotifier {
   List<Favourite> _favourites = [];
   List<VaultTag> _tags = [];
   List<NoteTag> _noteTags = [];
+  List<VaultSecret> _secrets = [];
+  List<VaultSecret> _deletedSecrets = [];
+  List<ItemTag> _itemTags = [];
   List<SearchResult> _searchHits = [];
   StorageUsage? _usage;
 
@@ -71,6 +74,15 @@ class VaultController extends ChangeNotifier {
 
   Set<String> tagsForNote(String noteId) =>
       _noteTags.where((nt) => nt.noteId == noteId).map((nt) => nt.tagId).toSet();
+
+  List<VaultSecret> get secrets => _secrets;
+  List<VaultSecret> get deletedSecrets => _deletedSecrets;
+  List<ItemTag> get itemTags => _itemTags;
+
+  Set<String> tagsForItem(String itemType, String itemId) => _itemTags
+      .where((t) => t.itemType == itemType && t.itemId == itemId)
+      .map((t) => t.tagId)
+      .toSet();
   List<SearchResult> get searchHits => _searchHits;
   StorageUsage? get usage => _usage;
   VaultSection get section => _section;
@@ -172,6 +184,9 @@ class VaultController extends ChangeNotifier {
     _notes = [];
     _deletedFiles = [];
     _deletedNotes = [];
+    _secrets = [];
+    _deletedSecrets = [];
+    _itemTags = [];
     _folders = [];
     _favourites = [];
     _searchHits = [];
@@ -239,7 +254,9 @@ class VaultController extends ChangeNotifier {
         .then((all) => all.where((f) => f.isDeleted).toList());
     _deletedNotes = await backend.listNotes(handle, collection.id, includeDeleted: true)
         .then((all) => all.where((n) => n.isDeleted).toList());
-    _folders = await backend.listFolders(handle, collection.id);
+    _secrets = await backend.listSecrets(handle, collection.id);
+    _deletedSecrets = await backend.listSecrets(handle, collection.id, includeDeleted: true).then((all) => all.where((s) => s.isDeleted).toList());
+    _itemTags = await backend.listItemTags(handle, collection.id);
     _favourites = await backend.listFavourites(handle, collection.id);
     _tags = await backend.listTags(handle, collection.id);
     _noteTags = await backend.listNoteTags(handle, collection.id);
@@ -364,6 +381,98 @@ class VaultController extends ChangeNotifier {
       await backend.addNoteTag(handle, noteId, tagId);
     }
     _noteTags = await backend.listNoteTags(handle, collection.id);
+    notifyListeners();
+  }
+
+  Future<void> toggleItemTag(String itemType, String itemId, String tagId) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return;
+    if (tagsForItem(itemType, itemId).contains(tagId)) {
+      await backend.removeItemTag(handle, itemType, itemId, tagId);
+    } else {
+      await backend.addItemTag(handle, itemType, itemId, tagId);
+    }
+    _itemTags = await backend.listItemTags(handle, collection.id);
+    _noteTags = await backend.listNoteTags(handle, collection.id);
+    notifyListeners();
+  }
+
+  Future<VaultSecret?> createSecret({
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+    String folderId = '',
+  }) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return null;
+    final created = await backend.createSecret(
+      handle,
+      collection.id,
+      folderId: folderId,
+      kind: kind,
+      title: title,
+      username: username,
+      value: value,
+      url: url,
+      notes: notes,
+      expiry: expiry,
+    );
+    await _loadCurrent();
+    notifyListeners();
+    return created;
+  }
+
+  Future<void> updateSecret(
+    String secretId, {
+    required String folderId,
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+  }) async {
+    await backend.updateSecret(
+      _handle!,
+      secretId,
+      folderId: folderId,
+      kind: kind,
+      title: title,
+      username: username,
+      value: value,
+      url: url,
+      notes: notes,
+      expiry: expiry,
+    );
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<String> revealSecret(String secretId, String passphrase) =>
+      backend.revealSecret(_handle!, secretId, passphrase);
+
+  Future<void> deleteSecret(String secretId) async {
+    await backend.deleteSecret(_handle!, secretId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> restoreSecret(String secretId) async {
+    await backend.restoreSecret(_handle!, secretId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> purgeSecret(String secretId) async {
+    await backend.purgeSecret(_handle!, secretId);
+    await _loadCurrent();
     notifyListeners();
   }
 
