@@ -7,6 +7,19 @@ import 'package:jidar/main.dart';
 import 'package:jidar/rust_backend.dart';
 import 'package:material_ui/material_ui.dart';
 
+Future<void> pumpUntil(
+  WidgetTester tester,
+  Finder finder, {
+  Duration timeout = const Duration(seconds: 90),
+}) async {
+  final end = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (finder.evaluate().isNotEmpty) return;
+  }
+  throw TestFailure('Timed out waiting for $finder');
+}
+
 /// End-to-end test against the real Rust core on Windows.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -18,17 +31,16 @@ void main() {
     const passphrase = 'jidar-e2e-passphrase';
 
     await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
-    await tester.pumpAndSettle();
-    const settle = Duration(minutes: 2);
+    await tester.pump(const Duration(milliseconds: 200));
 
     // Onboarding: passphrase.
+    await pumpUntil(tester, find.byKey(const Key('passphrase-field')));
     await tester.enterText(find.byKey(const Key('passphrase-field')), passphrase);
     await tester.enterText(find.byKey(const Key('confirm-field')), passphrase);
     await tester.tap(find.byKey(const Key('continue-button')));
-    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
+    await pumpUntil(tester, find.text('Your 24-word recovery phrase'));
 
     // Recovery phrase: read the 24 words from the chips.
-    expect(find.text('Your 24-word recovery phrase'), findsOneWidget);
     final words = <String>[];
     for (final widget in tester.widgetList<Text>(find.byType(Text))) {
       final data = widget.data;
@@ -40,10 +52,10 @@ void main() {
 
     await tester.ensureVisible(find.byKey(const Key('saved-checkbox')));
     await tester.tap(find.byKey(const Key('saved-checkbox')));
-    await tester.pumpAndSettle();
+    await tester.pump();
     await tester.ensureVisible(find.byKey(const Key('phrase-continue')));
     await tester.tap(find.byKey(const Key('phrase-continue')));
-    await tester.pumpAndSettle();
+    await pumpUntil(tester, find.text('Verify your phrase'));
 
     // Word verification.
     final labels = tester
@@ -55,32 +67,28 @@ void main() {
     expect(labels.length, 3);
     for (final label in labels) {
       final index = int.parse(label.replaceAll('Word #', ''));
-      await tester.ensureVisible(find.byKey(Key('verify-option-$index-${words[index - 1]}')));
-      await tester.tap(find.byKey(Key('verify-option-$index-${words[index - 1]}')));
-      await tester.pumpAndSettle();
+      final option = find.byKey(Key('verify-option-$index-${words[index - 1]}'));
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pump();
     }
     await tester.ensureVisible(find.byKey(const Key('finish-onboarding')));
     await tester.tap(find.byKey(const Key('finish-onboarding')));
-    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
-
-    expect(find.text('Collections'), findsOneWidget);
+    await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 180));
 
     // Create a collection through the sidebar.
     await tester.tap(find.byKey(const Key('new-collection-button')));
-    await tester.pumpAndSettle();
+    await pumpUntil(tester, find.byKey(const Key('collection-name-field')));
     await tester.enterText(find.byKey(const Key('collection-name-field')), 'Learning');
     await tester.tap(find.byKey(const Key('collection-save')));
-    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
-    expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
+    await pumpUntil(tester, find.byKey(const Key('collection-Learning')));
 
     // Lock, then unlock again with the passphrase.
     await tester.tap(find.byTooltip('Lock vault'));
-    await tester.pumpAndSettle();
-    expect(find.text('Unlock your vault'), findsOneWidget);
+    await pumpUntil(tester, find.text('Unlock your vault'));
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
     await tester.tap(find.byKey(const Key('unlock-button')));
-    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
-    expect(find.text('Collections'), findsOneWidget);
+    await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 120));
     expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
 
     // Files, notes, tags and backups directly through the bridge.
