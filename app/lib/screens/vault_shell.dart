@@ -5,11 +5,12 @@ import 'dart:typed_data';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models.dart';
+import '../previews.dart';
 import '../state/vault_controller.dart';
 import '../theme.dart';
 
@@ -35,21 +36,30 @@ class _VaultShellState extends State<VaultShell> {
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) {
-        return Scaffold(
-          body: Row(
-            children: [
-              _Sidebar(controller: c, onLock: () => c.lock()),
-              const VerticalDivider(width: 1),
-              Expanded(
-                child: _dragging
-                    ? Container(
-                        color: Theme.of(context).colorScheme.primaryContainer,
-                        alignment: Alignment.center,
-                        child: const Text('Drop files to import them into this collection'),
-                      )
-                    : _sectionContent(context),
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => _quickOpen(context),
+            const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => _quickOpen(context),
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              body: Row(
+                children: [
+                  _Sidebar(controller: c, onLock: () => c.lock()),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    child: _dragging
+                        ? Container(
+                            color: Theme.of(context).colorScheme.primaryContainer,
+                            alignment: Alignment.center,
+                            child: const Text('Drop files to import them into this collection'),
+                          )
+                        : _sectionContent(context),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -72,6 +82,10 @@ class _VaultShellState extends State<VaultShell> {
         return _expiringPage(context);
       case VaultSection.favourites:
         return _favouritesPage(context);
+      case VaultSection.smart:
+        return _smartPage(context);
+      case VaultSection.recent:
+        return _recentPage(context);
       case VaultSection.deleted:
         return _deletedPage(context);
       case VaultSection.search:
@@ -218,6 +232,20 @@ class _VaultShellState extends State<VaultShell> {
         return 'text/plain';
       case 'pdf':
         return 'application/pdf';
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case 'xlsx':
+        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      case 'pptx':
+        return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+      case 'heic':
+        return 'image/heic';
+      case 'heif':
+        return 'image/heif';
+      case 'mp4':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
       default:
         return 'application/octet-stream';
     }
@@ -393,17 +421,108 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _previewBody(BuildContext context, VaultFile file, Uint8List bytes) {
-    if (file.mimeType.startsWith('image/')) {
-      return Center(child: Image.memory(bytes, fit: BoxFit.contain));
+    final kind = previewKindFor(file.name, file.mimeType);
+    const mono = TextStyle(fontFamily: 'monospace', fontSize: 12.5);
+    switch (kind) {
+      case PreviewKind.image:
+        return Center(child: Image.memory(bytes, fit: BoxFit.contain));
+      case PreviewKind.pdf:
+        return PdfViewer.data(bytes, sourceName: file.name);
+      case PreviewKind.markdown:
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: buildMarkdown(context, decodeText(bytes)),
+        );
+      case PreviewKind.json:
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: SelectableText(prettyJson(decodeText(bytes)), style: mono),
+        );
+      case PreviewKind.text:
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: SelectableText(decodeText(bytes), style: mono),
+        );
+      case PreviewKind.csv:
+        return _csvPreview(context, parseCsv(decodeText(bytes)));
+      case PreviewKind.docx:
+        final paragraphs = extractDocxParagraphs(bytes);
+        if (paragraphs.isEmpty) return _noPreview(bytes);
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            for (final p in paragraphs)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: SelectableText(p),
+              ),
+          ],
+        );
+      case PreviewKind.xlsx:
+        final rows = extractXlsxRows(bytes);
+        if (rows.isEmpty) return _noPreview(bytes);
+        return _tablePreview(context, rows);
+      case PreviewKind.pptx:
+        final slides = extractPptxSlides(bytes);
+        if (slides.isEmpty) return _noPreview(bytes);
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            for (var i = 0; i < slides.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Slide ${i + 1}', style: Theme.of(context).textTheme.labelLarge),
+                    const SizedBox(height: 4),
+                    SelectableText(slides[i].isEmpty ? '(no text)' : slides[i]),
+                  ],
+                ),
+              ),
+          ],
+        );
+      case PreviewKind.none:
+        return _noPreview(bytes);
     }
-    if (file.mimeType.startsWith('text/')) {
-      final text = String.fromCharCodes(bytes);
-      return SingleChildScrollView(child: SelectableText(text));
-    }
-    if (file.mimeType == 'application/pdf') {
-      return PdfViewer.data(bytes, sourceName: file.name);
-    }
-    return Center(child: Text('No preview available (${formatBytes(bytes.length)}).'));
+  }
+
+  Widget _noPreview(Uint8List bytes) {
+    return Center(
+      child: Text('No preview available (${formatBytes(bytes.length)}).'),
+    );
+  }
+
+  Widget _csvPreview(BuildContext context, List<List<String>> rows) => _tablePreview(context, rows);
+
+  Widget _tablePreview(BuildContext context, List<List<String>> rows) {
+    if (rows.isEmpty) return _noPreview(Uint8List(0));
+    final width = rows.map((r) => r.length).fold<int>(0, (a, b) => a > b ? a : b);
+    final header = rows.first;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(12),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: DataTable(
+          headingRowHeight: 36,
+          dataRowMinHeight: 28,
+          dataRowMaxHeight: 40,
+          columns: [
+            for (var c = 0; c < width; c++)
+              DataColumn(label: Text(c < header.length ? header[c] : '', style: const TextStyle(fontWeight: FontWeight.bold))),
+          ],
+          rows: [
+            for (final row in rows.skip(1))
+              DataRow(
+                cells: [
+                  for (var c = 0; c < width; c++)
+                    DataCell(SelectableText(c < row.length ? row[c] : '')),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------- notes
@@ -2045,50 +2164,371 @@ class _VaultShellState extends State<VaultShell> {
 
   // ---------------------------------------------------------------- search
 
+  IconData _itemTypeIcon(String type) {
+    switch (type) {
+      case 'file':
+        return Icons.insert_drive_file_outlined;
+      case 'document':
+        return Icons.description_outlined;
+      case 'secret':
+        return Icons.key_outlined;
+      case 'link':
+        return Icons.link_outlined;
+      default:
+        return Icons.sticky_note_2_outlined;
+    }
+  }
+
+  Widget _hitTile(BuildContext context, GlobalSearchHit hit) {
+    return ListTile(
+      key: Key('hit-${hit.itemType}-${hit.itemId}'),
+      leading: Icon(_itemTypeIcon(hit.itemType)),
+      title: Text(hit.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text('${itemTypeLabel(hit.itemType)} · ${hit.collectionName}'),
+      onTap: () => _openHit(context, hit),
+    );
+  }
+
+  Future<void> _openHit(BuildContext context, GlobalSearchHit hit) async {
+    await c.focusHit(hit);
+    if (!context.mounted) return;
+    switch (hit.itemType) {
+      case 'note':
+        final note = c.notes.where((n) => n.id == hit.itemId).firstOrNull;
+        if (note != null) await _editNote(context, note);
+      case 'file':
+        final file = c.files.where((f) => f.id == hit.itemId).firstOrNull;
+        if (file != null) await _previewFile(context, file);
+      case 'document':
+        final doc = c.documents.where((d) => d.id == hit.itemId).firstOrNull;
+        if (doc != null) await _editDocument(context, doc);
+      case 'secret':
+        final secret = c.secrets.where((s) => s.id == hit.itemId).firstOrNull;
+        if (secret != null) await _editSecret(context, secret);
+      case 'link':
+        final link = c.links.where((l) => l.id == hit.itemId).firstOrNull;
+        if (link != null) await _editLink(context, link);
+    }
+  }
+
   Widget _searchPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final daysLabel = switch (c.globalDays) {
+      7 => 'Last 7 days',
+      30 => 'Last 30 days',
+      365 => 'Last year',
+      _ => 'Any time',
+    };
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Search', style: theme.textTheme.headlineSmall)),
+              IconButton(
+                key: const Key('quick-open-button'),
+                tooltip: 'Quick open (Ctrl+K)',
+                onPressed: () => _quickOpen(context),
+                icon: const Icon(Icons.bolt_outlined),
+              ),
+              const SizedBox(width: 4),
+              FilledButton.tonalIcon(
+                key: const Key('save-search-button'),
+                onPressed: () => _saveSmartFolder(context),
+                icon: const Icon(Icons.bookmark_add_outlined),
+                label: const Text('Save search'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('search-field'),
+            autofocus: true,
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Search every collection — titles and content',
+            ),
+            onChanged: (v) => c.updateGlobalSearch(query: v),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              DropdownButton<String>(
+                key: const Key('search-collection'),
+                value: c.globalCollection,
+                underline: const SizedBox.shrink(),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('All collections')),
+                  for (final col in c.collections)
+                    DropdownMenuItem(value: col.id, child: Text(col.name)),
+                ],
+                onChanged: (v) => c.updateGlobalSearch(collectionId: v ?? ''),
+              ),
+              DropdownButton<int>(
+                key: const Key('search-date'),
+                value: c.globalDays,
+                underline: const SizedBox.shrink(),
+                items: const [
+                  DropdownMenuItem(value: 0, child: Text('Any time')),
+                  DropdownMenuItem(value: 7, child: Text('Last 7 days')),
+                  DropdownMenuItem(value: 30, child: Text('Last 30 days')),
+                  DropdownMenuItem(value: 365, child: Text('Last year')),
+                ],
+                onChanged: (v) => c.updateGlobalSearch(days: v ?? 0),
+              ),
+              Text('· $daysLabel', style: theme.textTheme.bodySmall),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final type in const ['note', 'file', 'document', 'secret', 'link'])
+                FilterChip(
+                  key: Key('search-type-$type'),
+                  label: Text(itemTypeLabel(type)),
+                  selected: c.globalTypes.contains(type),
+                  onSelected: (_) => c.toggleGlobalType(type),
+                ),
+              FilterChip(
+                key: const Key('search-favourites'),
+                avatar: const Icon(Icons.star_outline, size: 16),
+                label: const Text('Favourites'),
+                selected: c.globalFavouritesOnly,
+                onSelected: (v) => c.updateGlobalSearch(favouritesOnly: v),
+              ),
+              for (final tag in c.tags)
+                FilterChip(
+                  key: Key('search-tag-${tag.name}'),
+                  label: Text(tag.name),
+                  selected: c.globalTagIds.contains(tag.id),
+                  onSelected: (_) => c.toggleGlobalTag(tag.id),
+                ),
+              if (c.globalTypes.isNotEmpty || c.globalTagIds.isNotEmpty || c.globalCollection.isNotEmpty || c.globalDays != 0 || c.globalFavouritesOnly)
+                ActionChip(
+                  key: const Key('search-clear-filters'),
+                  avatar: const Icon(Icons.clear, size: 16),
+                  label: const Text('Clear filters'),
+                  onPressed: () => c.clearGlobalFilters(),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: c.globalHits.isEmpty
+                ? Center(
+                    child: Text(
+                      'Search across every collection, or choose filters to browse.',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: c.globalHits.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) => _hitTile(context, c.globalHits[i]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveSmartFolder(BuildContext context) async {
+    final name = await _promptText(
+      context,
+      title: 'Save as smart folder',
+      label: 'Name',
+      initial: c.globalQuery.trim().isEmpty ? 'Saved search' : c.globalQuery.trim(),
+    );
+    if (name == null || name.trim().isEmpty) return;
+    final error = await c.saveSmartFolder(name.trim());
+    if (error != null && context.mounted) {
+      _toast(context, error);
+    } else if (context.mounted) {
+      _toast(context, 'Smart folder saved.');
+    }
+  }
+
+  Widget _smartPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final active = c.smartFolders.where((f) => f.id == c.activeSmartFolderId).firstOrNull;
+    final tagNames = {for (final t in c.tags) t.id: t.name};
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Smart folders', style: theme.textTheme.headlineSmall)),
+              TextButton.icon(
+                key: const Key('new-smart-folder-button'),
+                onPressed: () => c.selectSection(VaultSection.search),
+                icon: const Icon(Icons.search),
+                label: const Text('Run a search to save'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Saved searches that stay up to date as you add items.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          if (c.smartFolders.isEmpty)
+            Expanded(
+              child: Center(
+                child: Text('No smart folders yet. Search, then choose “Save as smart folder”.',
+                    style: theme.textTheme.bodyMedium),
+              ),
+            )
+          else
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final folder in c.smartFolders)
+                    ListTile(
+                      key: Key('smart-folder-${folder.name}'),
+                      leading: const Icon(Icons.filter_alt_outlined),
+                      title: Text(folder.name),
+                      subtitle: Text([
+                        if (folder.query.isNotEmpty) '“${folder.query}”',
+                        if (folder.types.isNotEmpty) folder.types.map(itemTypeLabel).join(', '),
+                        if (folder.tagIds.isNotEmpty)
+                          folder.tagIds.map((id) => tagNames[id] ?? '').where((n) => n.isNotEmpty).join(', '),
+                        if (folder.days > 0) 'last ${folder.days} days',
+                        if (folder.favouritesOnly) 'favourites',
+                      ].join(' · ')),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (c.activeSmartFolderId == folder.id) const Icon(Icons.check_circle_outline, size: 18),
+                          TextButton(
+                            key: Key('run-smart-folder-${folder.name}'),
+                            onPressed: () => c.openSmartFolder(folder.id),
+                            child: const Text('Open'),
+                          ),
+                          IconButton(
+                            key: Key('delete-smart-folder-${folder.name}'),
+                            tooltip: 'Delete smart folder',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => c.deleteSmartFolder(folder.id),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (active != null && c.smartHits.isNotEmpty) ...[
+                    const Divider(height: 24),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text('${c.smartHits.length} result${c.smartHits.length == 1 ? '' : 's'} in “${active.name}”',
+                          style: theme.textTheme.titleSmall),
+                    ),
+                  ],
+                  if (active != null)
+                    for (final hit in c.smartHits) _hitTile(context, hit),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _recentPage(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Search', style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('search-field'),
-            autofocus: true,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search this collection'),
-            onChanged: c.runSearch,
+          Row(
+            children: [
+              Expanded(child: Text('Recently added', style: theme.textTheme.headlineSmall)),
+              IconButton(
+                key: const Key('recent-refresh'),
+                tooltip: 'Refresh',
+                icon: const Icon(Icons.refresh),
+                onPressed: () => c.loadRecent(),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 4),
+          Text('The newest items across every collection.', style: theme.textTheme.bodySmall),
+          const SizedBox(height: 12),
           Expanded(
-            child: c.searchHits.isEmpty
-                ? Center(child: Text('Type to search notes and file names.', style: theme.textTheme.bodyMedium))
-                : ListView(
-                    children: [
-                      for (final hit in c.searchHits)
-                        ListTile(
-                          leading: Icon(
-                            hit.itemType == 'file'
-                                ? Icons.insert_drive_file_outlined
-                                : Icons.sticky_note_2_outlined,
-                          ),
-                          title: Text(hit.title),
-                          subtitle: Text(hit.itemType),
-                          onTap: () {
-                            if (hit.itemType == 'file') {
-                              final file = c.files.where((f) => f.id == hit.itemId).firstOrNull;
-                              if (file != null) _previewFile(context, file);
-                            } else {
-                              final note = c.notes.where((n) => n.id == hit.itemId).firstOrNull;
-                              if (note != null) _editNote(context, note);
-                            }
-                          },
-                        ),
-                    ],
+            child: c.recentItems.isEmpty
+                ? Center(child: Text('Nothing added yet.', style: theme.textTheme.bodyMedium))
+                : ListView.separated(
+                    itemCount: c.recentItems.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) => _hitTile(context, c.recentItems[i]),
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _quickOpen(BuildContext context) async {
+    final field = TextEditingController();
+    List<GlobalSearchHit> hits = [];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 480),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    key: const Key('quick-open-field'),
+                    controller: field,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.bolt_outlined),
+                      hintText: 'Jump to any item in any collection…',
+                    ),
+                    onChanged: (v) async {
+                      final found = await c.quickSearch(v);
+                      if (context.mounted) setState(() => hits = found);
+                    },
+                    onSubmitted: (_) async {
+                      if (hits.isNotEmpty) {
+                        final hit = hits.first;
+                        Navigator.pop(dialogContext);
+                        await _openHit(context, hit);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: hits.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text('Type to find notes, files, documents, secrets and links.'),
+                          )
+                        : ListView(
+                            shrinkWrap: true,
+                            children: [
+                              for (final hit in hits.take(12)) _hitTile(context, hit),
+                            ],
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -2504,21 +2944,26 @@ class _Sidebar extends StatelessWidget {
           ),
           const Divider(height: 24),
           Expanded(
-            child: ListView(
+            child: SingleChildScrollView(
               padding: EdgeInsets.zero,
-              children: [
-                _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
-                _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
-                _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
-                _navItem(context, VaultSection.documents, Icons.badge_outlined, 'Documents'),
-                _navItem(context, VaultSection.links, Icons.link_outlined, 'Links'),
-                _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
-                _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
-                _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
-                _navItem(context, VaultSection.search, Icons.search, 'Search'),
-                const SizedBox(height: 8),
-                _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
-              ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
+                  _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
+                  _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
+                  _navItem(context, VaultSection.documents, Icons.badge_outlined, 'Documents'),
+                  _navItem(context, VaultSection.links, Icons.link_outlined, 'Links'),
+                  _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
+                  _navItem(context, VaultSection.smart, Icons.filter_alt_outlined, 'Smart folders'),
+                  _navItem(context, VaultSection.recent, Icons.history, 'Recently added'),
+                  _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
+                  _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
+                  _navItem(context, VaultSection.search, Icons.search, 'Search'),
+                  const SizedBox(height: 8),
+                  _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
+                ],
+              ),
             ),
           ),
         ],
@@ -2653,6 +3098,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   late final TextEditingController _body;
   Timer? _debounce;
   bool _saving = false;
+  bool _preview = false;
   late Set<String> _attached;
 
   @override
@@ -2702,6 +3148,38 @@ class _NoteEditorState extends State<_NoteEditor> {
   void _scheduleSave() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 700), _save);
+  }
+
+  void _wrapSelection(String before, String after) {
+    final text = _body.text;
+    final selection = _body.selection;
+    if (!selection.isValid) {
+      _body.value = TextEditingValue(
+        text: text + before + after,
+        selection: TextSelection.collapsed(offset: text.length + before.length),
+      );
+      return;
+    }
+    final selected = text.substring(selection.start, selection.end);
+    final updated = text.replaceRange(selection.start, selection.end, '$before$selected$after');
+    _body.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(
+        offset: selection.start + before.length + selected.length + after.length,
+      ),
+    );
+  }
+
+  void _prefixLine(String prefix) {
+    final text = _body.text;
+    final selection = _body.selection;
+    final pos = selection.isValid ? selection.start : text.length;
+    final lineStart = text.lastIndexOf('\n', pos > 0 ? pos - 1 : 0) + 1;
+    final updated = text.replaceRange(lineStart, lineStart, prefix);
+    _body.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: pos + prefix.length),
+    );
   }
 
   Future<void> _save() async {
@@ -2761,15 +3239,67 @@ class _NoteEditorState extends State<_NoteEditor> {
                 ),
               ),
               const SizedBox(height: 8),
+              Row(
+                children: [
+                  IconButton(
+                    key: const Key('note-format-bold'),
+                    tooltip: 'Bold',
+                    icon: const Icon(Icons.format_bold),
+                    onPressed: () => _wrapSelection('**', '**'),
+                  ),
+                  IconButton(
+                    key: const Key('note-format-italic'),
+                    tooltip: 'Italic',
+                    icon: const Icon(Icons.format_italic),
+                    onPressed: () => _wrapSelection('_', '_'),
+                  ),
+                  IconButton(
+                    key: const Key('note-format-heading'),
+                    tooltip: 'Heading',
+                    icon: const Icon(Icons.title),
+                    onPressed: () => _prefixLine('## '),
+                  ),
+                  IconButton(
+                    key: const Key('note-format-bullet'),
+                    tooltip: 'Bullet list',
+                    icon: const Icon(Icons.format_list_bulleted),
+                    onPressed: () => _prefixLine('- '),
+                  ),
+                  IconButton(
+                    key: const Key('note-format-code'),
+                    tooltip: 'Inline code',
+                    icon: const Icon(Icons.code),
+                    onPressed: () => _wrapSelection('`', '`'),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    key: const Key('note-preview-toggle'),
+                    onPressed: () => setState(() => _preview = !_preview),
+                    icon: Icon(_preview ? Icons.edit_outlined : Icons.visibility_outlined),
+                    label: Text(_preview ? 'Edit' : 'Preview'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
               Expanded(
-                child: TextField(
-                  key: const Key('note-body'),
-                  controller: _body,
-                  maxLines: null,
-                  expands: true,
-                  textAlignVertical: TextAlignVertical.top,
-                  decoration: const InputDecoration(hintText: 'Write your note…'),
-                ),
+                child: _preview
+                    ? Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: SingleChildScrollView(child: buildMarkdown(context, _body.text)),
+                      )
+                    : TextField(
+                        key: const Key('note-body'),
+                        controller: _body,
+                        maxLines: null,
+                        expands: true,
+                        textAlignVertical: TextAlignVertical.top,
+                        decoration: const InputDecoration(hintText: 'Write your note… Markdown is supported.'),
+                      ),
               ),
               const SizedBox(height: 12),
               Row(

@@ -1093,4 +1093,189 @@ class FakeVaultBackend implements VaultBackend {
   Future<void> setSetting(int handle, String key, String value) async {
     _settings[key] = value;
   }
+
+  static final Map<String, List<SmartFolder>> _smartFolders = {};
+  static int _smartSeq = 1;
+
+  List<GlobalSearchHit> _allItems(int handle) {
+    final vault = _vault(handle);
+    final names = {for (final c in _collections[vault] ?? []) c.id: c.name};
+    final out = <GlobalSearchHit>[];
+    for (final n in _notes[vault] ?? <VaultNote>[]) {
+      if (n.isDeleted) continue;
+      out.add(GlobalSearchHit(
+        itemType: 'note',
+        itemId: n.id,
+        title: n.title,
+        collectionId: n.collectionId,
+        collectionName: names[n.collectionId] ?? '',
+        createdAt: n.createdAt,
+        updatedAt: n.updatedAt,
+      ));
+    }
+    for (final f in _files[vault] ?? <VaultFile>[]) {
+      if (f.isDeleted) continue;
+      out.add(GlobalSearchHit(
+        itemType: 'file',
+        itemId: f.id,
+        title: f.name,
+        collectionId: f.collectionId,
+        collectionName: names[f.collectionId] ?? '',
+        createdAt: f.createdAt,
+        updatedAt: f.updatedAt,
+      ));
+    }
+    for (final d in _documents[vault] ?? <VaultDocument>[]) {
+      if (d.isDeleted) continue;
+      out.add(GlobalSearchHit(
+        itemType: 'document',
+        itemId: d.id,
+        title: d.title,
+        collectionId: d.collectionId,
+        collectionName: names[d.collectionId] ?? '',
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      ));
+    }
+    for (final s in _secrets[vault] ?? <VaultSecret>[]) {
+      if (s.isDeleted) continue;
+      out.add(GlobalSearchHit(
+        itemType: 'secret',
+        itemId: s.id,
+        title: s.title,
+        collectionId: s.collectionId,
+        collectionName: names[s.collectionId] ?? '',
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      ));
+    }
+    for (final l in _links[vault] ?? <VaultLink>[]) {
+      if (l.isDeleted) continue;
+      out.add(GlobalSearchHit(
+        itemType: 'link',
+        itemId: l.id,
+        title: l.displayTitle,
+        collectionId: l.collectionId,
+        collectionName: names[l.collectionId] ?? '',
+        createdAt: l.createdAt,
+        updatedAt: l.updatedAt,
+      ));
+    }
+    return out;
+  }
+
+  List<GlobalSearchHit> _filterItems(
+    List<GlobalSearchHit> items, {
+    required String query,
+    List<String> itemTypes = const [],
+    List<String> collectionIds = const [],
+    List<String> tagIds = const [],
+    int updatedAfter = 0,
+    int updatedBefore = 0,
+    bool favouritesOnly = false,
+    int handle = 0,
+  }) {
+    final q = query.trim().toLowerCase();
+    final favs = _favourites[_vault(handle)] ?? [];
+    final tags = _itemTags[_vault(handle)] ?? [];
+    return items.where((h) {
+      if (q.isNotEmpty && !h.title.toLowerCase().contains(q)) return false;
+      if (itemTypes.isNotEmpty && !itemTypes.contains(h.itemType)) return false;
+      if (collectionIds.isNotEmpty && !collectionIds.contains(h.collectionId)) return false;
+      if (updatedAfter > 0 && h.updatedAt < updatedAfter) return false;
+      if (updatedBefore > 0 && h.updatedAt > updatedBefore) return false;
+      if (favouritesOnly && !favs.any((f) => f.itemType == h.itemType && f.itemId == h.itemId)) return false;
+      if (tagIds.isNotEmpty &&
+          !tags.any((t) => t.itemType == h.itemType && t.itemId == h.itemId && tagIds.contains(t.tagId))) {
+        return false;
+      }
+      return true;
+    }).toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  }
+
+  @override
+  Future<List<GlobalSearchHit>> searchGlobal(
+    int handle, {
+    required String query,
+    List<String> itemTypes = const [],
+    List<String> collectionIds = const [],
+    List<String> tagIds = const [],
+    int updatedAfter = 0,
+    int updatedBefore = 0,
+    bool favouritesOnly = false,
+  }) async =>
+      _filterItems(
+        _allItems(handle),
+        query: query,
+        itemTypes: itemTypes,
+        collectionIds: collectionIds,
+        tagIds: tagIds,
+        updatedAfter: updatedAfter,
+        updatedBefore: updatedBefore,
+        favouritesOnly: favouritesOnly,
+        handle: handle,
+      );
+
+  @override
+  Future<List<GlobalSearchHit>> recentItems(int handle, int limit) async {
+    final items = _allItems(handle)..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return items.take(limit).toList();
+  }
+
+  @override
+  Future<List<SmartFolder>> listSmartFolders(int handle, String collectionId) async =>
+      List<SmartFolder>.from(
+        (_smartFolders[_vault(handle)] ?? []).where((f) => f.collectionId == collectionId),
+      );
+
+  @override
+  Future<SmartFolder> createSmartFolder(
+    int handle,
+    String collectionId, {
+    required String name,
+    required String query,
+    required List<String> types,
+    required List<String> tagIds,
+    required int days,
+    required bool favouritesOnly,
+  }) async {
+    final folder = SmartFolder(
+      id: 'smart${_smartSeq++}',
+      collectionId: collectionId,
+      name: name,
+      query: query,
+      types: types,
+      tagIds: tagIds,
+      days: days,
+      favouritesOnly: favouritesOnly,
+      createdAt: _now(),
+    );
+    _smartFolders.putIfAbsent(_vault(handle), () => []).add(folder);
+    return folder;
+  }
+
+  @override
+  Future<void> deleteSmartFolder(int handle, String smartFolderId) async {
+    _smartFolders[_vault(handle)]?.removeWhere((f) => f.id == smartFolderId);
+  }
+
+  @override
+  Future<List<GlobalSearchHit>> runSmartFolder(int handle, String smartFolderId) async {
+    final folder = (_smartFolders[_vault(handle)] ?? []).firstWhere(
+      (f) => f.id == smartFolderId,
+      orElse: () => throw StateError('Smart folder not found'),
+    );
+    final cutoff = folder.days > 0 ? _now() - folder.days * 86400 : 0;
+    return _filterItems(
+      _allItems(handle),
+      query: folder.query,
+      itemTypes: folder.types,
+      collectionIds: [folder.collectionId],
+      tagIds: folder.tagIds,
+      updatedAfter: cutoff,
+      favouritesOnly: folder.favouritesOnly,
+      handle: handle,
+    );
+  }
 }

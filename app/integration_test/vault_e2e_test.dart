@@ -144,6 +144,27 @@ void main() {
     expect(await backend.getSetting(handle, 'fetch_link_metadata', 'true'), 'false');
     await backend.setSetting(handle, 'fetch_link_metadata', 'true');
 
+    final smart = await backend.createSmartFolder(
+      handle,
+      collection.id,
+      name: 'Budget notes',
+      query: 'First note',
+      types: const ['note'],
+      tagIds: const [],
+      days: 0,
+      favouritesOnly: false,
+    );
+    final smartHits = await backend.runSmartFolder(handle, smart.id);
+    expect(smartHits.single.title, 'First note');
+    expect(smartHits.single.itemType, 'note');
+    final globalHits = await backend.searchGlobal(handle, query: 'First note');
+    expect(globalHits.single.collectionId, collection.id);
+    expect(globalHits.single.collectionName, isNotEmpty);
+    final recent = await backend.recentItems(handle, 5);
+    expect(recent, isNotEmpty);
+    await backend.deleteSmartFolder(handle, smart.id);
+    expect(await backend.listSmartFolders(handle, collection.id), isEmpty);
+
     final backupPath = '${tmp.path}${Platform.pathSeparator}backup.jbkp';
     final info = await backend.createBackup(handle, backupPath);
     expect(info.entryCount, greaterThanOrEqualTo(4));

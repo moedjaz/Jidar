@@ -122,7 +122,10 @@ fn err(e: JidarError) -> String {
     e.to_string()
 }
 
-fn with_session<T>(handle: u64, f: impl FnOnce(&Session) -> Result<T, JidarError>) -> Result<T, String> {
+fn with_session<T>(
+    handle: u64,
+    f: impl FnOnce(&Session) -> Result<T, JidarError>,
+) -> Result<T, String> {
     let guard = registry()
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
@@ -209,7 +212,9 @@ pub fn unlock_vault(path: String, passphrase: String) -> Result<u64, String> {
 
 /// Unlocks a vault with the 24-word recovery phrase and returns a session handle.
 pub fn unlock_vault_with_recovery(path: String, phrase: String) -> Result<u64, String> {
-    let session = Vault::new(path).unlock_with_recovery(&phrase).map_err(err)?;
+    let session = Vault::new(path)
+        .unlock_with_recovery(&phrase)
+        .map_err(err)?;
     let handle = next_handle();
     registry()
         .lock()
@@ -252,8 +257,10 @@ pub fn create_collection(
     colour: String,
     sort_order: i64,
 ) -> Result<BridgeCollection, String> {
-    with_session(handle, |s| s.create_collection(&name, &icon, &colour, sort_order))
-        .map(to_bridge_collection)
+    with_session(handle, |s| {
+        s.create_collection(&name, &icon, &colour, sort_order)
+    })
+    .map(to_bridge_collection)
 }
 
 pub fn update_collection(
@@ -264,7 +271,9 @@ pub fn update_collection(
     colour: String,
     sort_order: i64,
 ) -> Result<(), String> {
-    with_session(handle, |s| s.update_collection(&id, &name, &icon, &colour, sort_order))
+    with_session(handle, |s| {
+        s.update_collection(&id, &name, &icon, &colour, sort_order)
+    })
 }
 
 pub fn rename_collection(handle: u64, id: String, name: String) -> Result<(), String> {
@@ -284,11 +293,15 @@ pub fn list_files(
         let files = s.list_files(&collection_id, include_deleted)?;
         let mut out = Vec::with_capacity(files.len());
         for f in files {
-            let folder_id: Option<String> = s.conn()?.query_row(
-                "SELECT folder_id FROM files WHERE id = ?1",
-                rusqlite::params![f.id],
-                |r| r.get(0),
-            ).ok().flatten();
+            let folder_id: Option<String> = s
+                .conn()?
+                .query_row(
+                    "SELECT folder_id FROM files WHERE id = ?1",
+                    rusqlite::params![f.id],
+                    |r| r.get(0),
+                )
+                .ok()
+                .flatten();
             out.push(to_bridge_file(f, folder_id));
         }
         Ok(out)
@@ -303,7 +316,11 @@ pub fn import_file(
     data: Vec<u8>,
 ) -> Result<BridgeFile, String> {
     with_session(handle, |s| {
-        let mime = if mime_type.is_empty() { None } else { Some(mime_type.as_str()) };
+        let mime = if mime_type.is_empty() {
+            None
+        } else {
+            Some(mime_type.as_str())
+        };
         s.import_file(&collection_id, &name, mime, &data)
     })
     .map(|f| to_bridge_file(f, None))
@@ -313,7 +330,12 @@ pub fn read_file(handle: u64, file_id: String) -> Result<Vec<u8>, String> {
     with_session(handle, |s| s.read_file(&file_id)).map(|v| v.to_vec())
 }
 
-pub fn read_file_range(handle: u64, file_id: String, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+pub fn read_file_range(
+    handle: u64,
+    file_id: String,
+    offset: u64,
+    len: u64,
+) -> Result<Vec<u8>, String> {
     with_session(handle, |s| s.read_file_range(&file_id, offset, len)).map(|v| v.to_vec())
 }
 
@@ -327,7 +349,11 @@ pub fn rename_file(handle: u64, file_id: String, new_name: String) -> Result<(),
 
 pub fn move_file(handle: u64, file_id: String, folder_id: String) -> Result<(), String> {
     with_session(handle, |s| {
-        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        let folder = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id.as_str())
+        };
         s.move_file(&file_id, folder)
     })
 }
@@ -349,10 +375,12 @@ pub fn purge_file(handle: u64, file_id: String) -> Result<(), String> {
 }
 
 pub fn storage_usage(handle: u64, collection_id: String) -> Result<BridgeStorageUsage, String> {
-    with_session(handle, |s| s.storage_usage(&collection_id)).map(|u: StorageUsage| BridgeStorageUsage {
-        used_bytes: u.used_bytes,
-        file_count: u.file_count,
-        note_count: u.note_count,
+    with_session(handle, |s| s.storage_usage(&collection_id)).map(|u: StorageUsage| {
+        BridgeStorageUsage {
+            used_bytes: u.used_bytes,
+            file_count: u.file_count,
+            note_count: u.note_count,
+        }
     })
 }
 
@@ -368,7 +396,11 @@ pub fn create_folder(
     name: String,
 ) -> Result<BridgeFolder, String> {
     with_session(handle, |s| {
-        let parent = if parent_id.is_empty() { None } else { Some(parent_id.as_str()) };
+        let parent = if parent_id.is_empty() {
+            None
+        } else {
+            Some(parent_id.as_str())
+        };
         s.create_folder(&collection_id, parent, &name)
     })
     .map(to_bridge_folder)
@@ -436,7 +468,9 @@ pub fn add_favourite(
     item_type: String,
     item_id: String,
 ) -> Result<(), String> {
-    with_session(handle, |s| s.add_favourite(&collection_id, &item_type, &item_id))
+    with_session(handle, |s| {
+        s.add_favourite(&collection_id, &item_type, &item_id)
+    })
 }
 
 pub fn remove_favourite(handle: u64, item_type: String, item_id: String) -> Result<(), String> {
@@ -610,9 +644,23 @@ pub fn create_secret(
     expiry: i64,
 ) -> Result<BridgeSecret, String> {
     with_session(handle, |s| {
-        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        let folder = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id.as_str())
+        };
         let exp = if expiry > 0 { Some(expiry) } else { None };
-        s.create_secret(&collection_id, folder, &kind, &title, &username, &value, &url, &notes, exp)
+        s.create_secret(
+            &collection_id,
+            folder,
+            &kind,
+            &title,
+            &username,
+            &value,
+            &url,
+            &notes,
+            exp,
+        )
     })
     .map(to_bridge_secret)
 }
@@ -631,9 +679,15 @@ pub fn update_secret(
     expiry: i64,
 ) -> Result<BridgeSecret, String> {
     with_session(handle, |s| {
-        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        let folder = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id.as_str())
+        };
         let exp = if expiry > 0 { Some(expiry) } else { None };
-        s.update_secret(&secret_id, folder, &kind, &title, &username, &value, &url, &notes, exp)
+        s.update_secret(
+            &secret_id, folder, &kind, &title, &username, &value, &url, &notes, exp,
+        )
     })
     .map(to_bridge_secret)
 }
@@ -732,7 +786,10 @@ fn to_bridge_document(d: crate::documents::Document) -> BridgeDocument {
         custom_fields: d
             .custom_fields
             .into_iter()
-            .map(|f| BridgeDocumentField { label: f.label, value: f.value })
+            .map(|f| BridgeDocumentField {
+                label: f.label,
+                value: f.value,
+            })
             .collect(),
         file_ids: d.file_ids,
         deleted_at: d.deleted_at.unwrap_or(0),
@@ -744,7 +801,10 @@ fn to_bridge_document(d: crate::documents::Document) -> BridgeDocument {
 fn fields_to_core(fields: Vec<BridgeDocumentField>) -> Vec<crate::documents::DocumentField> {
     fields
         .into_iter()
-        .map(|f| crate::documents::DocumentField { label: f.label, value: f.value })
+        .map(|f| crate::documents::DocumentField {
+            label: f.label,
+            value: f.value,
+        })
         .collect()
 }
 
@@ -753,8 +813,10 @@ pub fn list_documents(
     collection_id: String,
     include_deleted: bool,
 ) -> Result<Vec<BridgeDocument>, String> {
-    with_session(handle, |s| s.list_documents(&collection_id, include_deleted))
-        .map(|list| list.into_iter().map(to_bridge_document).collect())
+    with_session(handle, |s| {
+        s.list_documents(&collection_id, include_deleted)
+    })
+    .map(|list| list.into_iter().map(to_bridge_document).collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -771,8 +833,16 @@ pub fn create_document(
     custom_fields: Vec<BridgeDocumentField>,
 ) -> Result<BridgeDocument, String> {
     with_session(handle, |s| {
-        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
-        let issue = if issue_date > 0 { Some(issue_date) } else { None };
+        let folder = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id.as_str())
+        };
+        let issue = if issue_date > 0 {
+            Some(issue_date)
+        } else {
+            None
+        };
         let exp = if expiry > 0 { Some(expiry) } else { None };
         s.create_document(
             &collection_id,
@@ -803,8 +873,16 @@ pub fn update_document(
     custom_fields: Vec<BridgeDocumentField>,
 ) -> Result<BridgeDocument, String> {
     with_session(handle, |s| {
-        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
-        let issue = if issue_date > 0 { Some(issue_date) } else { None };
+        let folder = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id.as_str())
+        };
+        let issue = if issue_date > 0 {
+            Some(issue_date)
+        } else {
+            None
+        };
         let exp = if expiry > 0 { Some(expiry) } else { None };
         s.update_document(
             &document_id,
@@ -833,11 +911,19 @@ pub fn purge_document(handle: u64, document_id: String) -> Result<(), String> {
     with_session(handle, |s| s.purge_document(&document_id))
 }
 
-pub fn attach_document_file(handle: u64, document_id: String, file_id: String) -> Result<(), String> {
+pub fn attach_document_file(
+    handle: u64,
+    document_id: String,
+    file_id: String,
+) -> Result<(), String> {
     with_session(handle, |s| s.attach_document_file(&document_id, &file_id))
 }
 
-pub fn detach_document_file(handle: u64, document_id: String, file_id: String) -> Result<(), String> {
+pub fn detach_document_file(
+    handle: u64,
+    document_id: String,
+    file_id: String,
+) -> Result<(), String> {
     with_session(handle, |s| s.detach_document_file(&document_id, &file_id))
 }
 
@@ -857,6 +943,136 @@ pub fn expiring_items(
             })
             .collect()
     })
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgePlaylistEntry {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeLink {
+    pub id: String,
+    pub collection_id: String,
+    pub folder_id: String,
+    pub kind: String,
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub site: String,
+    pub duration_secs: i64,
+    pub published_at: String,
+    pub playlist: Vec<BridgePlaylistEntry>,
+    pub notes: String,
+    pub status: String,
+    pub has_thumbnail: bool,
+    pub deleted_at: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn to_bridge_link(l: crate::links::Link) -> BridgeLink {
+    BridgeLink {
+        id: l.id,
+        collection_id: l.collection_id,
+        folder_id: l.folder_id.unwrap_or_default(),
+        kind: l.kind,
+        url: l.url,
+        title: l.title,
+        description: l.description,
+        site: l.site,
+        duration_secs: l.duration_secs.unwrap_or(0),
+        published_at: l.published_at.unwrap_or_default(),
+        playlist: l
+            .playlist
+            .into_iter()
+            .map(|p| BridgePlaylistEntry {
+                title: p.title,
+                url: p.url,
+            })
+            .collect(),
+        notes: l.notes,
+        status: l.status,
+        has_thumbnail: l.has_thumbnail,
+        deleted_at: l.deleted_at.unwrap_or(0),
+        created_at: l.created_at,
+        updated_at: l.updated_at,
+    }
+}
+
+pub fn list_links(
+    handle: u64,
+    collection_id: String,
+    include_deleted: bool,
+) -> Result<Vec<BridgeLink>, String> {
+    with_session(handle, |s| s.list_links(&collection_id, include_deleted))
+        .map(|list| list.into_iter().map(to_bridge_link).collect())
+}
+
+pub fn add_link(
+    handle: u64,
+    collection_id: String,
+    folder_id: String,
+    url: String,
+    notes: String,
+) -> Result<BridgeLink, String> {
+    with_session(handle, |s| {
+        let folder = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id.as_str())
+        };
+        s.add_link(&collection_id, folder, &url, &notes)
+    })
+    .map(to_bridge_link)
+}
+
+pub fn update_link(
+    handle: u64,
+    link_id: String,
+    folder_id: String,
+    title: String,
+    notes: String,
+) -> Result<BridgeLink, String> {
+    with_session(handle, |s| {
+        let folder = if folder_id.is_empty() {
+            None
+        } else {
+            Some(folder_id.as_str())
+        };
+        s.update_link(&link_id, folder, &title, &notes)
+    })
+    .map(to_bridge_link)
+}
+
+/// Fetches metadata for a link over the network (the only network path in Jidar).
+pub fn enrich_link(handle: u64, link_id: String) -> Result<BridgeLink, String> {
+    with_session(handle, |s| s.enrich_link(&link_id)).map(to_bridge_link)
+}
+
+pub fn delete_link(handle: u64, link_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_link(&link_id))
+}
+
+pub fn restore_link(handle: u64, link_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.restore_link(&link_id))
+}
+
+pub fn purge_link(handle: u64, link_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.purge_link(&link_id))
+}
+
+pub fn link_thumbnail(handle: u64, link_id: String) -> Result<Vec<u8>, String> {
+    with_session(handle, |s| s.link_thumbnail(&link_id))
+}
+
+pub fn get_setting(handle: u64, key: String, default_value: String) -> Result<String, String> {
+    with_session(handle, |s| s.get_setting(&key, &default_value))
+}
+
+pub fn set_setting(handle: u64, key: String, value: String) -> Result<(), String> {
+    with_session(handle, |s| s.set_setting(&key, &value))
 }
 
 #[derive(Clone, Debug)]

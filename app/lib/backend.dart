@@ -5,7 +5,7 @@ import 'models.dart';
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
 abstract class VaultBackend
-    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend {
+    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -159,7 +159,6 @@ abstract class VaultDocumentBackend {
   Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays);
 }
 
-<<<<<<< HEAD
 /// Cross-collection search, smart folders and recently added items.
 abstract class VaultDiscoveryBackend {
   Future<List<GlobalSearchHit>> searchGlobal(
@@ -186,7 +185,7 @@ abstract class VaultDiscoveryBackend {
   });
   Future<void> deleteSmartFolder(int handle, String smartFolderId);
   Future<List<GlobalSearchHit>> runSmartFolder(int handle, String smartFolderId);
-=======
+}
 /// Link vault operations. Adding a link never touches the network; only
 /// `enrichLink` fetches public metadata for it.
 abstract class VaultLinkBackend {
@@ -212,5 +211,4 @@ abstract class VaultLinkBackend {
   Future<Uint8List> linkThumbnail(int handle, String linkId);
   Future<String> getSetting(int handle, String key, String defaultValue);
   Future<void> setSetting(int handle, String key, String value);
->>>>>>> origin/main
 }

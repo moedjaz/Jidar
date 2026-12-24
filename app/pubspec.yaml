@@ -43,6 +43,7 @@ dependencies:
   jidar_core:
     path: rust_builder
   url_launcher: ^6.3.3
+  archive: ^4.8.0
 
 dev_dependencies:
   flutter_test:

@@ -706,4 +706,92 @@ class RustVaultBackend implements VaultBackend {
   @override
   Future<void> setSetting(int handle, String key, String value) =>
       rust.setSetting(handle: _h(handle), key: key, value: value);
+
+  GlobalSearchHit _globalHit(rust.BridgeGlobalHit h) => GlobalSearchHit(
+        itemType: h.itemType,
+        itemId: h.itemId,
+        title: h.title,
+        collectionId: h.collectionId,
+        collectionName: h.collectionName,
+        createdAt: h.createdAt,
+        updatedAt: h.updatedAt,
+      );
+
+  SmartFolder _smartFolder(rust.BridgeSmartFolder f) => SmartFolder(
+        id: f.id,
+        collectionId: f.collectionId,
+        name: f.name,
+        query: f.query,
+        types: f.types,
+        tagIds: f.tagIds,
+        days: f.days,
+        favouritesOnly: f.favouritesOnly,
+        createdAt: f.createdAt,
+      );
+
+  @override
+  Future<List<GlobalSearchHit>> searchGlobal(
+    int handle, {
+    required String query,
+    List<String> itemTypes = const [],
+    List<String> collectionIds = const [],
+    List<String> tagIds = const [],
+    int updatedAfter = 0,
+    int updatedBefore = 0,
+    bool favouritesOnly = false,
+  }) async =>
+      (await rust.searchGlobal(
+        handle: _h(handle),
+        query: query,
+        itemTypes: itemTypes,
+        collectionIds: collectionIds,
+        tagIds: tagIds,
+        updatedAfter: updatedAfter,
+        updatedBefore: updatedBefore,
+        favouritesOnly: favouritesOnly,
+      ))
+          .map(_globalHit)
+          .toList();
+
+  @override
+  Future<List<GlobalSearchHit>> recentItems(int handle, int limit) async =>
+      (await rust.recentItems(handle: _h(handle), limit: limit)).map(_globalHit).toList();
+
+  @override
+  Future<List<SmartFolder>> listSmartFolders(int handle, String collectionId) async =>
+      (await rust.listSmartFolders(handle: _h(handle), collectionId: collectionId))
+          .map(_smartFolder)
+          .toList();
+
+  @override
+  Future<SmartFolder> createSmartFolder(
+    int handle,
+    String collectionId, {
+    required String name,
+    required String query,
+    required List<String> types,
+    required List<String> tagIds,
+    required int days,
+    required bool favouritesOnly,
+  }) async =>
+      _smartFolder(await rust.createSmartFolder(
+        handle: _h(handle),
+        collectionId: collectionId,
+        name: name,
+        query: query,
+        types: types,
+        tagIds: tagIds,
+        days: days,
+        favouritesOnly: favouritesOnly,
+      ));
+
+  @override
+  Future<void> deleteSmartFolder(int handle, String smartFolderId) =>
+      rust.deleteSmartFolder(handle: _h(handle), smartFolderId: smartFolderId);
+
+  @override
+  Future<List<GlobalSearchHit>> runSmartFolder(int handle, String smartFolderId) async =>
+      (await rust.runSmartFolder(handle: _h(handle), smartFolderId: smartFolderId))
+          .map(_globalHit)
+          .toList();
 }
