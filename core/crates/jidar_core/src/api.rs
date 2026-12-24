@@ -1,0 +1,421 @@
+//! Thin bridge-facing API for Flutter.
+//!
+//! Dart receives an opaque session handle and plaintext only for display. Keys never
+//! leave Rust memory.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use crate::collections::Collection;
+use crate::error::JidarError;
+use crate::files::{FileRecord, StorageUsage};
+use crate::folders::Folder;
+use crate::notes::Note;
+use crate::search::SearchHit;
+use crate::vault::{Session, Vault};
+
+#[derive(Clone, Debug)]
+pub struct BridgeCollection {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub colour: String,
+    pub sort_order: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeFile {
+    pub id: String,
+    pub collection_id: String,
+    pub folder_id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub chunk_count: i64,
+    pub deleted_at: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeNote {
+    pub id: String,
+    pub collection_id: String,
+    pub title: String,
+    pub body: String,
+    pub deleted_at: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeFolder {
+    pub id: String,
+    pub collection_id: String,
+    pub parent_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeSearchHit {
+    pub item_type: String,
+    pub item_id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeStorageUsage {
+    pub used_bytes: i64,
+    pub file_count: i64,
+    pub note_count: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeFavourite {
+    pub item_type: String,
+    pub item_id: String,
+}
+
+fn registry() -> &'static Mutex<HashMap<u64, Session>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<u64, Session>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn next_handle() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::SeqCst)
+}
+
+fn err(e: JidarError) -> String {
+    e.to_string()
+}
+
+fn with_session<T>(handle: u64, f: impl FnOnce(&Session) -> Result<T, JidarError>) -> Result<T, String> {
+    let guard = registry()
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let session = guard
+        .get(&handle)
+        .ok_or_else(|| "vault is locked".to_string())?;
+    f(session).map_err(err)
+}
+
+fn to_bridge_collection(c: Collection) -> BridgeCollection {
+    BridgeCollection {
+        id: c.id,
+        name: c.name,
+        icon: c.icon,
+        colour: c.colour,
+        sort_order: c.sort_order,
+    }
+}
+
+fn to_bridge_file(f: FileRecord, folder_id: Option<String>) -> BridgeFile {
+    BridgeFile {
+        id: f.id,
+        collection_id: f.collection_id,
+        folder_id: folder_id.unwrap_or_default(),
+        name: f.name,
+        mime_type: f.mime_type.unwrap_or_default(),
+        size_bytes: f.size_bytes,
+        chunk_count: f.chunk_count,
+        deleted_at: f.deleted_at.unwrap_or(0),
+        created_at: f.created_at,
+        updated_at: f.updated_at,
+    }
+}
+
+fn to_bridge_note(n: Note) -> BridgeNote {
+    BridgeNote {
+        id: n.id,
+        collection_id: n.collection_id,
+        title: n.title,
+        body: n.body,
+        deleted_at: n.deleted_at.unwrap_or(0),
+        created_at: n.created_at,
+        updated_at: n.updated_at,
+    }
+}
+
+fn to_bridge_folder(f: Folder) -> BridgeFolder {
+    BridgeFolder {
+        id: f.id,
+        collection_id: f.collection_id,
+        parent_id: f.parent_id.unwrap_or_default(),
+        name: f.name,
+    }
+}
+
+fn to_bridge_hit(h: SearchHit) -> BridgeSearchHit {
+    BridgeSearchHit {
+        item_type: h.item_type,
+        item_id: h.item_id,
+        title: h.title,
+    }
+}
+
+pub fn vault_exists(path: String) -> bool {
+    Vault::new(path).exists()
+}
+
+/// Creates a new vault and returns its one-time 24-word recovery phrase.
+pub fn create_vault(path: String, passphrase: String) -> Result<String, String> {
+    let (_vault, phrase) = Vault::create(path, &passphrase, None).map_err(err)?;
+    Ok(phrase.to_string())
+}
+
+/// Unlocks a vault with the passphrase and returns an opaque session handle.
+pub fn unlock_vault(path: String, passphrase: String) -> Result<u64, String> {
+    let session = Vault::new(path).unlock(&passphrase).map_err(err)?;
+    let handle = next_handle();
+    registry()
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?
+        .insert(handle, session);
+    Ok(handle)
+}
+
+/// Unlocks a vault with the 24-word recovery phrase and returns a session handle.
+pub fn unlock_vault_with_recovery(path: String, phrase: String) -> Result<u64, String> {
+    let session = Vault::new(path).unlock_with_recovery(&phrase).map_err(err)?;
+    let handle = next_handle();
+    registry()
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?
+        .insert(handle, session);
+    Ok(handle)
+}
+
+/// Locks a session: zeroizes its keys and drops the handle.
+pub fn lock_vault(handle: u64) -> Result<(), String> {
+    let mut guard = registry()
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    if let Some(session) = guard.get_mut(&handle) {
+        session.lock();
+    }
+    guard.remove(&handle);
+    Ok(())
+}
+
+pub fn change_passphrase(handle: u64, new_passphrase: String) -> Result<(), String> {
+    let mut guard = registry()
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let session = guard
+        .get_mut(&handle)
+        .ok_or_else(|| "vault is locked".to_string())?;
+    session.change_passphrase(&new_passphrase).map_err(err)
+}
+
+pub fn list_collections(handle: u64) -> Result<Vec<BridgeCollection>, String> {
+    with_session(handle, |s| s.list_collections())
+        .map(|list| list.into_iter().map(to_bridge_collection).collect())
+}
+
+pub fn create_collection(
+    handle: u64,
+    name: String,
+    icon: String,
+    colour: String,
+    sort_order: i64,
+) -> Result<BridgeCollection, String> {
+    with_session(handle, |s| s.create_collection(&name, &icon, &colour, sort_order))
+        .map(to_bridge_collection)
+}
+
+pub fn update_collection(
+    handle: u64,
+    id: String,
+    name: String,
+    icon: String,
+    colour: String,
+    sort_order: i64,
+) -> Result<(), String> {
+    with_session(handle, |s| s.update_collection(&id, &name, &icon, &colour, sort_order))
+}
+
+pub fn rename_collection(handle: u64, id: String, name: String) -> Result<(), String> {
+    with_session(handle, |s| s.rename_collection(&id, &name))
+}
+
+pub fn delete_collection(handle: u64, id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_collection(&id))
+}
+
+pub fn list_files(
+    handle: u64,
+    collection_id: String,
+    include_deleted: bool,
+) -> Result<Vec<BridgeFile>, String> {
+    with_session(handle, |s| {
+        let files = s.list_files(&collection_id, include_deleted)?;
+        let mut out = Vec::with_capacity(files.len());
+        for f in files {
+            let folder_id: Option<String> = s.conn()?.query_row(
+                "SELECT folder_id FROM files WHERE id = ?1",
+                rusqlite::params![f.id],
+                |r| r.get(0),
+            ).ok().flatten();
+            out.push(to_bridge_file(f, folder_id));
+        }
+        Ok(out)
+    })
+}
+
+pub fn import_file(
+    handle: u64,
+    collection_id: String,
+    name: String,
+    mime_type: String,
+    data: Vec<u8>,
+) -> Result<BridgeFile, String> {
+    with_session(handle, |s| {
+        let mime = if mime_type.is_empty() { None } else { Some(mime_type.as_str()) };
+        s.import_file(&collection_id, &name, mime, &data)
+    })
+    .map(|f| to_bridge_file(f, None))
+}
+
+pub fn read_file(handle: u64, file_id: String) -> Result<Vec<u8>, String> {
+    with_session(handle, |s| s.read_file(&file_id)).map(|v| v.to_vec())
+}
+
+pub fn read_file_range(handle: u64, file_id: String, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+    with_session(handle, |s| s.read_file_range(&file_id, offset, len)).map(|v| v.to_vec())
+}
+
+pub fn verify_file(handle: u64, file_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.verify_file(&file_id))
+}
+
+pub fn rename_file(handle: u64, file_id: String, new_name: String) -> Result<(), String> {
+    with_session(handle, |s| s.rename_file(&file_id, &new_name))
+}
+
+pub fn move_file(handle: u64, file_id: String, folder_id: String) -> Result<(), String> {
+    with_session(handle, |s| {
+        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        s.move_file(&file_id, folder)
+    })
+}
+
+pub fn export_file(handle: u64, file_id: String, destination: String) -> Result<(), String> {
+    with_session(handle, |s| s.export_file(&file_id, &destination))
+}
+
+pub fn delete_file(handle: u64, file_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_file(&file_id))
+}
+
+pub fn restore_file(handle: u64, file_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.restore_file(&file_id))
+}
+
+pub fn purge_file(handle: u64, file_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.purge_file(&file_id))
+}
+
+pub fn storage_usage(handle: u64, collection_id: String) -> Result<BridgeStorageUsage, String> {
+    with_session(handle, |s| s.storage_usage(&collection_id)).map(|u: StorageUsage| BridgeStorageUsage {
+        used_bytes: u.used_bytes,
+        file_count: u.file_count,
+        note_count: u.note_count,
+    })
+}
+
+pub fn list_folders(handle: u64, collection_id: String) -> Result<Vec<BridgeFolder>, String> {
+    with_session(handle, |s| s.list_folders(&collection_id))
+        .map(|list| list.into_iter().map(to_bridge_folder).collect())
+}
+
+pub fn create_folder(
+    handle: u64,
+    collection_id: String,
+    parent_id: String,
+    name: String,
+) -> Result<BridgeFolder, String> {
+    with_session(handle, |s| {
+        let parent = if parent_id.is_empty() { None } else { Some(parent_id.as_str()) };
+        s.create_folder(&collection_id, parent, &name)
+    })
+    .map(to_bridge_folder)
+}
+
+pub fn rename_folder(handle: u64, folder_id: String, new_name: String) -> Result<(), String> {
+    with_session(handle, |s| s.rename_folder(&folder_id, &new_name))
+}
+
+pub fn delete_folder(handle: u64, folder_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_folder(&folder_id))
+}
+
+pub fn list_notes(
+    handle: u64,
+    collection_id: String,
+    include_deleted: bool,
+) -> Result<Vec<BridgeNote>, String> {
+    with_session(handle, |s| s.list_notes(&collection_id, include_deleted))
+        .map(|list| list.into_iter().map(to_bridge_note).collect())
+}
+
+pub fn create_note(
+    handle: u64,
+    collection_id: String,
+    title: String,
+    body: String,
+) -> Result<BridgeNote, String> {
+    with_session(handle, |s| s.create_note(&collection_id, &title, &body)).map(to_bridge_note)
+}
+
+pub fn update_note(
+    handle: u64,
+    note_id: String,
+    title: String,
+    body: String,
+) -> Result<BridgeNote, String> {
+    with_session(handle, |s| s.update_note(&note_id, &title, &body)).map(to_bridge_note)
+}
+
+pub fn delete_note(handle: u64, note_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_note(&note_id))
+}
+
+pub fn restore_note(handle: u64, note_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.restore_note(&note_id))
+}
+
+pub fn purge_note(handle: u64, note_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.purge_note(&note_id))
+}
+
+pub fn search(
+    handle: u64,
+    collection_id: String,
+    query: String,
+) -> Result<Vec<BridgeSearchHit>, String> {
+    with_session(handle, |s| s.search(&collection_id, &query))
+        .map(|list| list.into_iter().map(to_bridge_hit).collect())
+}
+
+pub fn add_favourite(
+    handle: u64,
+    collection_id: String,
+    item_type: String,
+    item_id: String,
+) -> Result<(), String> {
+    with_session(handle, |s| s.add_favourite(&collection_id, &item_type, &item_id))
+}
+
+pub fn remove_favourite(handle: u64, item_type: String, item_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.remove_favourite(&item_type, &item_id))
+}
+
+pub fn list_favourites(handle: u64, collection_id: String) -> Result<Vec<BridgeFavourite>, String> {
+    with_session(handle, |s| s.list_favourites(&collection_id)).map(|list| {
+        list.into_iter()
+            .map(|(item_type, item_id)| BridgeFavourite { item_type, item_id })
+            .collect()
+    })
+}

@@ -80,6 +80,11 @@ impl Session {
         tx.commit()
             .map_err(|e| JidarError::Storage(format!("cannot commit file import: {e}")))?;
 
+        let _ = self.conn()?.execute(
+            "INSERT INTO fts_files (item_id, collection_id, content) VALUES (?1, ?2, ?3)",
+            params![file_id, collection_id, name],
+        );
+
         Ok(FileRecord {
             id: file_id,
             collection_id: collection_id.to_string(),
@@ -264,6 +269,96 @@ impl Session {
             return Err(JidarError::NotFound(format!("file {file_id}")));
         }
         self.blob_store().delete(file_id)?;
+        let _ = self.conn()?.execute("DELETE FROM fts_files WHERE item_id = ?1", params![file_id]);
         Ok(())
     }
+
+    /// Renames a file (the encrypted name is re-sealed).
+    pub fn rename_file(&self, file_id: &str, new_name: &str) -> Result<()> {
+        let meta_key = self.master()?.meta_key();
+        let name_blob = seal_text(&meta_key, &self.file_aad("name", file_id), new_name)?;
+        let conn = self.conn()?;
+        let changed = conn
+            .execute(
+                "UPDATE files SET name = ?2, updated_at = ?3 WHERE id = ?1",
+                params![file_id, name_blob, now_unix() as i64],
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if changed == 0 {
+            return Err(JidarError::NotFound(format!("file {file_id}")));
+        }
+        let collection_id: Option<String> = conn
+            .query_row("SELECT collection_id FROM files WHERE id = ?1", params![file_id], |r| r.get(0))
+            .ok();
+        if let Some(collection_id) = collection_id {
+            let _ = conn.execute("DELETE FROM fts_files WHERE item_id = ?1", params![file_id]);
+            let _ = conn.execute(
+                "INSERT INTO fts_files (item_id, collection_id, content) VALUES (?1, ?2, ?3)",
+                params![file_id, collection_id, new_name],
+            );
+        }
+        Ok(())
+    }
+
+    /// Moves a file into a folder, or to the collection root when `folder_id` is `None`.
+    pub fn move_file(&self, file_id: &str, folder_id: Option<&str>) -> Result<()> {
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE files SET folder_id = ?2, updated_at = ?3 WHERE id = ?1",
+                params![file_id, folder_id, now_unix() as i64],
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if changed == 0 {
+            return Err(JidarError::NotFound(format!("file {file_id}")));
+        }
+        Ok(())
+    }
+
+    /// Decrypts a file and writes its plaintext to `destination` on explicit user request.
+    pub fn export_file(&self, file_id: &str, destination: &str) -> Result<()> {
+        let plaintext = self.read_file(file_id)?;
+        std::fs::write(destination, &plaintext[..])
+            .map_err(|e| JidarError::Storage(format!("cannot export file: {e}")))?;
+        Ok(())
+    }
+
+    /// Total encrypted size and item counts for a collection.
+    pub fn storage_usage(&self, collection_id: &str) -> Result<StorageUsage> {
+        let conn = self.conn()?;
+        let used_bytes: i64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(size_bytes), 0) FROM files WHERE collection_id = ?1 AND deleted_at IS NULL",
+                params![collection_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let file_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE collection_id = ?1 AND deleted_at IS NULL",
+                params![collection_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let note_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM notes WHERE collection_id = ?1 AND deleted_at IS NULL",
+                params![collection_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        Ok(StorageUsage {
+            used_bytes,
+            file_count,
+            note_count,
+        })
+    }
+}
+
+/// Aggregate storage figures for a collection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageUsage {
+    pub used_bytes: i64,
+    pub file_count: i64,
+    pub note_count: i64,
 }

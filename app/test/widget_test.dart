@@ -1,11 +1,110 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jidar/fake_backend.dart';
 import 'package:jidar/main.dart';
+import 'package:material_ui/material_ui.dart';
+
+const _phraseWords = [
+  'abandon', 'ability', 'able', 'about', 'above', 'absent', 'absorb', 'abstract',
+  'absurd', 'academy', 'access', 'accident', 'account', 'accuse', 'achieve', 'acid',
+  'acoustic', 'acquire', 'across', 'act', 'action', 'actor', 'actress', 'adapt',
+];
 
 void main() {
-  testWidgets('shows the Jidar lock placeholder', (WidgetTester tester) async {
-    await tester.pumpWidget(const JidarApp());
+  testWidgets('unlock screen shows an error for a wrong passphrase and unlocks', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
 
-    expect(find.text('Jidar'), findsOneWidget);
-    expect(find.text('Your personal digital safe.'), findsOneWidget);
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Unlock your vault'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'nope');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('unlock-error')), findsOneWidget);
+    expect(find.text('Incorrect passphrase.'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Collections'), findsOneWidget);
+    expect(find.text('Files'), findsOneWidget);
+  });
+
+  testWidgets('onboarding creates a vault, shows the phrase and verifies three words', (tester) async {
+    final backend = FakeVaultBackend();
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome to Jidar'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('passphrase-field')), 'a-strong-passphrase');
+    await tester.enterText(find.byKey(const Key('confirm-field')), 'a-strong-passphrase');
+    await tester.tap(find.byKey(const Key('continue-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your 24-word recovery phrase'), findsOneWidget);
+    // Continue is disabled until the phrase is confirmed as saved.
+    final phraseButton = tester.widget<FilledButton>(find.byKey(const Key('phrase-continue')));
+    expect(phraseButton.onPressed, isNull);
+
+    await tester.ensureVisible(find.byKey(const Key('saved-checkbox')));
+    await tester.tap(find.byKey(const Key('saved-checkbox')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('phrase-continue')));
+    await tester.tap(find.byKey(const Key('phrase-continue')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Verify your phrase'), findsOneWidget);
+    final labels = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data)
+        .whereType<String>()
+        .where((s) => s.startsWith('Word #'))
+        .toList();
+    expect(labels.length, 3);
+    for (final label in labels) {
+      final index = int.parse(label.replaceAll('Word #', ''));
+      await tester.tap(find.byKey(Key('verify-option-$index-${_phraseWords[index - 1]}')));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(find.byKey(const Key('finish-onboarding')));
+    await tester.tap(find.byKey(const Key('finish-onboarding')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Collections'), findsOneWidget);
+  });
+
+  testWidgets('collection switcher creates and selects collections', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    // Create the first collection from the sidebar.
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Learning');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('collection-Work')), findsOneWidget);
+
+    // Switch back to Learning.
+    await tester.tap(find.byKey(const Key('collection-Learning')));
+    await tester.pumpAndSettle();
+    expect(find.text('Learning'), findsWidgets);
   });
 }

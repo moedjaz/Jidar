@@ -1,0 +1,424 @@
+import 'dart:typed_data';
+
+import 'backend.dart';
+import 'models.dart';
+
+/// In-memory backend used by widget tests and desktop previews without native code.
+class FakeVaultBackend implements VaultBackend {
+  final Map<String, String> _passphrases = {};
+  final Map<String, List<VaultCollection>> _collections = {};
+  final Map<int, String> _sessionVault = {};
+  final Map<String, List<VaultFile>> _files = {};
+  final Map<String, List<VaultNote>> _notes = {};
+  final Map<String, List<VaultFolder>> _folders = {};
+  final Map<String, Uint8List> _blobs = {};
+  final Map<String, List<Favourite>> _favourites = {};
+  int _nextId = 1;
+
+  String _id() => 'id${_nextId++}';
+  int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  @override
+  Future<bool> vaultExists(String path) async => _passphrases.containsKey(path);
+
+  @override
+  Future<String> createVault(String path, String passphrase) async {
+    _passphrases[path] = passphrase;
+    _collections[path] = [];
+    _files[path] = [];
+    _notes[path] = [];
+    _folders[path] = [];
+    _favourites[path] = [];
+    return 'abandon ability able about above absent absorb abstract absurd academy access accident '
+        'account accuse achieve acid acoustic acquire across act action actor actress adapt';
+  }
+
+  @override
+  Future<int> unlock(String path, String passphrase) async {
+    if (_passphrases[path] != passphrase) {
+      throw StateError('invalid credentials');
+    }
+    final handle = _nextId++;
+    _sessionVault[handle] = path;
+    return handle;
+  }
+
+  @override
+  Future<int> unlockWithRecovery(String path, String phrase) async {
+    if (!_passphrases.containsKey(path) || phrase.split(' ').length != 24) {
+      throw StateError('invalid recovery phrase');
+    }
+    final handle = _nextId++;
+    _sessionVault[handle] = path;
+    return handle;
+  }
+
+  @override
+  Future<void> lock(int handle) async {
+    _sessionVault.remove(handle);
+  }
+
+  @override
+  Future<void> changePassphrase(int handle, String newPassphrase) async {
+    final path = _sessionVault[handle];
+    if (path == null) throw StateError('vault is locked');
+    _passphrases[path] = newPassphrase;
+  }
+
+  String _vault(int handle) {
+    final path = _sessionVault[handle];
+    if (path == null) throw StateError('vault is locked');
+    return path;
+  }
+
+  @override
+  Future<List<VaultCollection>> listCollections(int handle) async {
+    final list = List<VaultCollection>.from(_collections[_vault(handle)] ?? []);
+    list.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    return list;
+  }
+
+  @override
+  Future<VaultCollection> createCollection(
+    int handle,
+    String name,
+    String icon,
+    String colour,
+    int sortOrder,
+  ) async {
+    final c = VaultCollection(
+      id: _id(),
+      name: name,
+      icon: icon,
+      colour: colour,
+      sortOrder: sortOrder,
+    );
+    _collections[_vault(handle)]!.add(c);
+    return c;
+  }
+
+  @override
+  Future<void> updateCollection(
+    int handle,
+    String id,
+    String name,
+    String icon,
+    String colour,
+    int sortOrder,
+  ) async {
+    final list = _collections[_vault(handle)]!;
+    final i = list.indexWhere((c) => c.id == id);
+    if (i < 0) throw StateError('not found');
+    list[i] = VaultCollection(
+      id: id,
+      name: name,
+      icon: icon,
+      colour: colour,
+      sortOrder: sortOrder,
+    );
+  }
+
+  @override
+  Future<void> renameCollection(int handle, String id, String name) async {
+    final list = _collections[_vault(handle)]!;
+    final i = list.indexWhere((c) => c.id == id);
+    if (i < 0) throw StateError('not found');
+    list[i] = list[i].copyWith(name: name);
+  }
+
+  @override
+  Future<void> deleteCollection(int handle, String id) async {
+    _collections[_vault(handle)]!.removeWhere((c) => c.id == id);
+  }
+
+  @override
+  Future<List<VaultFile>> listFiles(int handle, String collectionId, {bool includeDeleted = false}) async {
+    final list = _files[_vault(handle)]!
+        .where((f) => f.collectionId == collectionId && (includeDeleted || !f.isDeleted))
+        .toList();
+    return list;
+  }
+
+  @override
+  Future<VaultFile> importFile(
+    int handle,
+    String collectionId,
+    String name,
+    String mimeType,
+    Uint8List data,
+  ) async {
+    final vault = _vault(handle);
+    final id = _id();
+    final now = _now();
+    _blobs[id] = Uint8List.fromList(data);
+    final f = VaultFile(
+      id: id,
+      collectionId: collectionId,
+      folderId: '',
+      name: name,
+      mimeType: mimeType,
+      sizeBytes: data.length,
+      chunkCount: data.isEmpty ? 1 : (data.length + (1024 * 1024) - 1) ~/ (1024 * 1024),
+      deletedAt: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _files[vault]!.add(f);
+    return f;
+  }
+
+  @override
+  Future<Uint8List> readFile(int handle, String fileId) async {
+    _vault(handle);
+    return _blobs[fileId] ?? Uint8List(0);
+  }
+
+  @override
+  Future<Uint8List> readFileRange(int handle, String fileId, int offset, int len) async {
+    final data = await readFile(handle, fileId);
+    final end = (offset + len).clamp(0, data.length);
+    if (offset >= data.length) return Uint8List(0);
+    return Uint8List.sublistView(data, offset, end);
+  }
+
+  @override
+  Future<void> renameFile(int handle, String fileId, String name) async {
+    final list = _files[_vault(handle)]!;
+    final i = list.indexWhere((f) => f.id == fileId);
+    if (i < 0) return;
+    final f = list[i];
+    list[i] = VaultFile(
+      id: f.id,
+      collectionId: f.collectionId,
+      folderId: f.folderId,
+      name: name,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      chunkCount: f.chunkCount,
+      deletedAt: f.deletedAt,
+      createdAt: f.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> moveFile(int handle, String fileId, String folderId) async {
+    final list = _files[_vault(handle)]!;
+    final i = list.indexWhere((f) => f.id == fileId);
+    if (i < 0) return;
+    final f = list[i];
+    list[i] = VaultFile(
+      id: f.id,
+      collectionId: f.collectionId,
+      folderId: folderId,
+      name: f.name,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      chunkCount: f.chunkCount,
+      deletedAt: f.deletedAt,
+      createdAt: f.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> exportFile(int handle, String fileId, String destination) async {
+    await readFile(handle, fileId);
+  }
+
+  @override
+  Future<void> deleteFile(int handle, String fileId) async {
+    final list = _files[_vault(handle)]!;
+    final i = list.indexWhere((f) => f.id == fileId);
+    if (i < 0) return;
+    final f = list[i];
+    list[i] = VaultFile(
+      id: f.id,
+      collectionId: f.collectionId,
+      folderId: f.folderId,
+      name: f.name,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      chunkCount: f.chunkCount,
+      deletedAt: _now(),
+      createdAt: f.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> restoreFile(int handle, String fileId) async {
+    final list = _files[_vault(handle)]!;
+    final i = list.indexWhere((f) => f.id == fileId);
+    if (i < 0) return;
+    final f = list[i];
+    list[i] = VaultFile(
+      id: f.id,
+      collectionId: f.collectionId,
+      folderId: f.folderId,
+      name: f.name,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      chunkCount: f.chunkCount,
+      deletedAt: 0,
+      createdAt: f.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> purgeFile(int handle, String fileId) async {
+    _files[_vault(handle)]!.removeWhere((f) => f.id == fileId);
+    _blobs.remove(fileId);
+  }
+
+  @override
+  Future<List<VaultFolder>> listFolders(int handle, String collectionId) async {
+    return _folders[_vault(handle)]!.where((f) => f.collectionId == collectionId).toList();
+  }
+
+  @override
+  Future<VaultFolder> createFolder(int handle, String collectionId, String parentId, String name) async {
+    final folder = VaultFolder(id: _id(), collectionId: collectionId, parentId: parentId, name: name);
+    _folders[_vault(handle)]!.add(folder);
+    return folder;
+  }
+
+  @override
+  Future<void> renameFolder(int handle, String folderId, String name) async {
+    final list = _folders[_vault(handle)]!;
+    final i = list.indexWhere((f) => f.id == folderId);
+    if (i < 0) return;
+    list[i] = VaultFolder(
+      id: list[i].id,
+      collectionId: list[i].collectionId,
+      parentId: list[i].parentId,
+      name: name,
+    );
+  }
+
+  @override
+  Future<void> deleteFolder(int handle, String folderId) async {
+    _folders[_vault(handle)]!.removeWhere((f) => f.id == folderId);
+  }
+
+  @override
+  Future<List<VaultNote>> listNotes(int handle, String collectionId, {bool includeDeleted = false}) async {
+    return _notes[_vault(handle)]!
+        .where((n) => n.collectionId == collectionId && (includeDeleted || !n.isDeleted))
+        .toList();
+  }
+
+  @override
+  Future<VaultNote> createNote(int handle, String collectionId, String title, String body) async {
+    final now = _now();
+    final note = VaultNote(
+      id: _id(),
+      collectionId: collectionId,
+      title: title,
+      body: body,
+      deletedAt: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _notes[_vault(handle)]!.add(note);
+    return note;
+  }
+
+  @override
+  Future<VaultNote> updateNote(int handle, String noteId, String title, String body) async {
+    final list = _notes[_vault(handle)]!;
+    final i = list.indexWhere((n) => n.id == noteId);
+    if (i < 0) throw StateError('not found');
+    final n = list[i];
+    final updated = VaultNote(
+      id: n.id,
+      collectionId: n.collectionId,
+      title: title,
+      body: body,
+      deletedAt: n.deletedAt,
+      createdAt: n.createdAt,
+      updatedAt: _now(),
+    );
+    list[i] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteNote(int handle, String noteId) async {
+    final list = _notes[_vault(handle)]!;
+    final i = list.indexWhere((n) => n.id == noteId);
+    if (i < 0) return;
+    final n = list[i];
+    list[i] = VaultNote(
+      id: n.id,
+      collectionId: n.collectionId,
+      title: n.title,
+      body: n.body,
+      deletedAt: _now(),
+      createdAt: n.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> restoreNote(int handle, String noteId) async {
+    final list = _notes[_vault(handle)]!;
+    final i = list.indexWhere((n) => n.id == noteId);
+    if (i < 0) return;
+    final n = list[i];
+    list[i] = VaultNote(
+      id: n.id,
+      collectionId: n.collectionId,
+      title: n.title,
+      body: n.body,
+      deletedAt: 0,
+      createdAt: n.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> purgeNote(int handle, String noteId) async {
+    _notes[_vault(handle)]!.removeWhere((n) => n.id == noteId);
+  }
+
+  @override
+  Future<StorageUsage> storageUsage(int handle, String collectionId) async {
+    final files = await listFiles(handle, collectionId);
+    final notes = await listNotes(handle, collectionId);
+    return StorageUsage(
+      usedBytes: files.fold(0, (sum, f) => sum + f.sizeBytes),
+      fileCount: files.length,
+      noteCount: notes.length,
+    );
+  }
+
+  @override
+  Future<List<SearchResult>> search(int handle, String collectionId, String query) async {
+    final q = query.toLowerCase();
+    final files = await listFiles(handle, collectionId);
+    final notes = await listNotes(handle, collectionId);
+    return [
+      for (final f in files.where((f) => f.name.toLowerCase().contains(q)))
+        SearchResult(itemType: 'file', itemId: f.id, title: f.name),
+      for (final n in notes.where((n) => n.title.toLowerCase().contains(q) || n.body.toLowerCase().contains(q)))
+        SearchResult(itemType: 'note', itemId: n.id, title: n.title),
+    ];
+  }
+
+  @override
+  Future<void> addFavourite(int handle, String collectionId, String itemType, String itemId) async {
+    _favourites[_vault(handle)]!.add(Favourite(itemType: itemType, itemId: itemId));
+  }
+
+  @override
+  Future<void> removeFavourite(int handle, String itemType, String itemId) async {
+    _favourites[_vault(handle)]!.removeWhere((f) => f.itemType == itemType && f.itemId == itemId);
+  }
+
+  @override
+  Future<List<Favourite>> listFavourites(int handle, String collectionId) async {
+    return List<Favourite>.from(_favourites[_vault(handle)] ?? []);
+  }
+}

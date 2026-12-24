@@ -152,6 +152,13 @@ app/                Flutter app (Windows desktop + Android)
 
 ---
 
-## 8. Security posture
+## 8. Flutter shell (Phase 2)
+
+- **Bridge:** `core/crates/jidar_core/src/api.rs` is the flutter_rust_bridge v2 input module (`flutter_rust_bridge.yaml` → `app/lib/src/rust/`). It exposes DTOs (`BridgeCollection`, `BridgeFile`, `BridgeNote`, `BridgeFolder`, `BridgeSearchHit`, `BridgeStorageUsage`, `BridgeFavourite`) and an opaque integer session handle. Keys never cross the bridge; plaintext crosses only for display.
+- **Dart layers:** `app/lib/backend.dart` defines the `VaultBackend` interface; `rust_backend.dart` implements it over the generated bindings; `fake_backend.dart` is an in-memory implementation used by widget tests; `state/vault_controller.dart` holds UI state, the auto-lock timer, appearance and section/view-mode selection.
+- **Screens:** onboarding (passphrase → 24-word phrase → word verification), unlock (passphrase or recovery phrase), vault shell (sidebar collection switcher, Files / Notes / Favourites / Recently deleted / Search / Settings), file import (picker + drag-and-drop), preview through the decrypting reader, notes editor with debounced autosave, settings (lock, change passphrase, appearance, auto-lock).
+- **No network:** Phase 2 has no Link Vault and no sync; nothing in the shell opens a socket.
+
+## 9. Security posture
 
 Jidar's cryptography will be independently reviewed before any "audited" claim is made. Until then, documentation states what the implementation does, not more. Threats explicitly in scope: offline disk theft, lost device without credentials, backup compromise, and credential stuffing against a stolen vault. Out of scope for Phase 2: a compromised OS with an active attacker at unlock time, and sync server compromise (no sync exists yet).
