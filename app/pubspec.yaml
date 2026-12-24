@@ -40,6 +40,8 @@ dependencies:
   file_selector: ^1.1.0
   desktop_drop: ^0.8.4
   pdfrx: ^3.8.2
+  jidar_core:
+    path: rust_builder
 
 dev_dependencies:
   flutter_test:
