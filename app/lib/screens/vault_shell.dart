@@ -223,6 +223,7 @@ class _VaultShellState extends State<VaultShell> {
           PopupMenuItem(value: 'preview', child: Text('Preview')),
           PopupMenuItem(value: 'rename', child: Text('Rename')),
           PopupMenuItem(value: 'export', child: Text('Export')),
+          PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
           PopupMenuItem(value: 'delete', child: Text('Delete')),
         ],
       ),
@@ -274,6 +275,9 @@ class _VaultShellState extends State<VaultShell> {
       case 'export':
         final location = await getSaveLocation(suggestedName: file.name);
         if (location != null) await c.exportFile(file.id, location.path);
+        break;
+      case 'favourite':
+        await c.toggleFavourite('file', file.id);
         break;
       case 'delete':
         await c.deleteFile(file.id);
@@ -373,10 +377,20 @@ class _VaultShellState extends State<VaultShell> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         onTap: () => _editNote(context, note),
-                        trailing: IconButton(
-                          tooltip: 'Delete',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => c.deleteNote(note.id),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Toggle favourite',
+                              icon: const Icon(Icons.star_outline),
+                              onPressed: () => c.toggleFavourite('note', note.id),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () => c.deleteNote(note.id),
+                            ),
+                          ],
                         ),
                       );
                     },
