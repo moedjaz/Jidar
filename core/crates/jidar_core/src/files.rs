@@ -1,0 +1,269 @@
+use rusqlite::params;
+use zeroize::Zeroizing;
+
+use crate::blob::{BlobMeta, BlobStore};
+use crate::db::{meta_aad, open_opt_text, open_text, seal_opt_text, seal_text};
+use crate::crypto::random_hex;
+use crate::error::{JidarError, Result};
+use crate::header::{now_unix, BLOBS_DIR};
+use crate::vault::Session;
+
+/// A stored file's metadata. `name` and `mime_type` are decrypted on read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileRecord {
+    pub id: String,
+    pub collection_id: String,
+    pub name: String,
+    pub mime_type: Option<String>,
+    pub size_bytes: i64,
+    pub chunk_count: i64,
+    pub chunk_size: i64,
+    pub thumbnail_blob_id: Option<String>,
+    pub deleted_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Session {
+    fn blob_store(&self) -> BlobStore {
+        BlobStore::new(self.vault_dir().join(BLOBS_DIR))
+    }
+
+    fn file_aad(&self, column: &str, file_id: &str) -> Vec<u8> {
+        meta_aad(self.vault_id(), "files", column, file_id)
+    }
+
+    /// Encrypts `data` into the blob store and records the file with its wrapped key.
+    pub fn import_file(
+        &self,
+        collection_id: &str,
+        name: &str,
+        mime_type: Option<&str>,
+        data: &[u8],
+    ) -> Result<FileRecord> {
+        let _ = self.unlock_collection_key(collection_id)?;
+        let meta_key = self.master()?.meta_key();
+        let file_id = random_hex(16);
+        let file_key = crate::crypto::random_key();
+
+        let blob_meta = self.blob_store().write(&file_key, &file_id, data)?;
+
+        let name_blob = seal_text(&meta_key, &self.file_aad("name", &file_id), name)?;
+        let mime_blob = seal_opt_text(&meta_key, &self.file_aad("mime_type", &file_id), mime_type)?;
+        let now = now_unix() as i64;
+
+        let conn = self.conn()?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO files (id, collection_id, name, mime_type, size_bytes, chunk_count, chunk_size, blob_hash, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+            params![
+                file_id,
+                collection_id,
+                name_blob,
+                mime_blob,
+                blob_meta.plaintext_len as i64,
+                blob_meta.chunk_count as i64,
+                blob_meta.chunk_size as i64,
+                blob_meta.hash.to_vec(),
+                now
+            ],
+        )
+        .map_err(|e| JidarError::Storage(format!("cannot record file: {e}")))?;
+
+        if let Err(e) = self.store_file_key(&tx, collection_id, &file_id, &file_key) {
+            let _ = self.blob_store().delete(&file_id);
+            return Err(e);
+        }
+        tx.commit()
+            .map_err(|e| JidarError::Storage(format!("cannot commit file import: {e}")))?;
+
+        Ok(FileRecord {
+            id: file_id,
+            collection_id: collection_id.to_string(),
+            name: name.to_string(),
+            mime_type: mime_type.map(str::to_string),
+            size_bytes: blob_meta.plaintext_len as i64,
+            chunk_count: blob_meta.chunk_count as i64,
+            chunk_size: blob_meta.chunk_size as i64,
+            thumbnail_blob_id: None,
+            deleted_at: None,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    fn file_location(&self, file_id: &str) -> Result<(String, BlobMeta)> {
+        let row = self
+            .conn()?
+            .query_row(
+                "SELECT collection_id, size_bytes, chunk_count, chunk_size, blob_hash FROM files WHERE id = ?1",
+                params![file_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, Vec<u8>>(4)?,
+                    ))
+                },
+            )
+            .map_err(|_| JidarError::NotFound(format!("file {file_id}")))?;
+        let (collection_id, size_bytes, chunk_count, chunk_size, hash_vec) = row;
+        if hash_vec.len() != 32 {
+            return Err(JidarError::Integrity);
+        }
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(&hash_vec);
+        Ok((
+            collection_id,
+            BlobMeta {
+                id: file_id.to_string(),
+                chunk_count: chunk_count as u64,
+                chunk_size: chunk_size as usize,
+                plaintext_len: size_bytes as u64,
+                hash,
+            },
+        ))
+    }
+
+    /// Decrypts and verifies a whole file.
+    pub fn read_file(&self, file_id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        let (collection_id, meta) = self.file_location(file_id)?;
+        let file_key = self.unlock_file_key(&collection_id, file_id)?;
+        self.blob_store().read(&file_key, &meta)
+    }
+
+    /// Decrypts only the requested byte range, touching only the overlapping chunks.
+    pub fn read_file_range(
+        &self,
+        file_id: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Zeroizing<Vec<u8>>> {
+        let (collection_id, meta) = self.file_location(file_id)?;
+        let file_key = self.unlock_file_key(&collection_id, file_id)?;
+        self.blob_store().read_range(&file_key, &meta, offset, len)
+    }
+
+    /// Verifies every chunk and the keyed digest of a file.
+    pub fn verify_file(&self, file_id: &str) -> Result<()> {
+        let (collection_id, meta) = self.file_location(file_id)?;
+        let file_key = self.unlock_file_key(&collection_id, file_id)?;
+        self.blob_store().verify(&file_key, &meta)
+    }
+
+    pub fn list_files(
+        &self,
+        collection_id: &str,
+        include_deleted: bool,
+    ) -> Result<Vec<FileRecord>> {
+        let meta_key = self.master()?.meta_key();
+        let conn = self.conn()?;
+        let sql = if include_deleted {
+            "SELECT id, collection_id, name, mime_type, size_bytes, chunk_count, chunk_size, thumbnail_blob_id, deleted_at, created_at, updated_at
+             FROM files WHERE collection_id = ?1 ORDER BY created_at DESC"
+        } else {
+            "SELECT id, collection_id, name, mime_type, size_bytes, chunk_count, chunk_size, thumbnail_blob_id, deleted_at, created_at, updated_at
+             FROM files WHERE collection_id = ?1 AND deleted_at IS NULL ORDER BY created_at DESC"
+        };
+        let mut stmt = conn.prepare(sql).map_err(|e| JidarError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![collection_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, Option<Vec<u8>>>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<i64>>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, i64>(10)?,
+                ))
+            })
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                id,
+                collection_id,
+                name_blob,
+                mime_blob,
+                size_bytes,
+                chunk_count,
+                chunk_size,
+                thumbnail_blob_id,
+                deleted_at,
+                created_at,
+                updated_at,
+            ) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
+            let name = open_text(&meta_key, &self.file_aad("name", &id), &name_blob)?;
+            let mime_type = open_opt_text(&meta_key, &self.file_aad("mime_type", &id), mime_blob)?;
+            out.push(FileRecord {
+                id,
+                collection_id,
+                name,
+                mime_type,
+                size_bytes,
+                chunk_count,
+                chunk_size,
+                thumbnail_blob_id,
+                deleted_at,
+                created_at,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Moves a file to recently deleted.
+    pub fn delete_file(&self, file_id: &str) -> Result<()> {
+        let now = now_unix() as i64;
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE files SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+                params![file_id, now],
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if changed == 0 {
+            return Err(JidarError::NotFound(format!("file {file_id}")));
+        }
+        Ok(())
+    }
+
+    /// Restores a file from recently deleted.
+    pub fn restore_file(&self, file_id: &str) -> Result<()> {
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE files SET deleted_at = NULL, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NOT NULL",
+                params![file_id, now_unix() as i64],
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if changed == 0 {
+            return Err(JidarError::NotFound(format!("deleted file {file_id}")));
+        }
+        Ok(())
+    }
+
+    /// Permanently removes a file record, its wrapped key, and its encrypted blob.
+    pub fn purge_file(&self, file_id: &str) -> Result<()> {
+        let changed = self
+            .conn()?
+            .execute("DELETE FROM files WHERE id = ?1", params![file_id])
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if changed == 0 {
+            return Err(JidarError::NotFound(format!("file {file_id}")));
+        }
+        self.blob_store().delete(file_id)?;
+        Ok(())
+    }
+}

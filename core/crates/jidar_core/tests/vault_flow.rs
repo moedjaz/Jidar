@@ -1,0 +1,226 @@
+use std::fs;
+use std::path::PathBuf;
+
+use jidar_core::crypto::random_hex;
+use jidar_core::{JidarError, KdfParams, Vault, CHUNK_SIZE};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("jidar-vault-tests-{name}-{}", random_hex(4)));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn create_vault(name: &str) -> (Vault, String, PathBuf) {
+    let dir = temp_dir(name);
+    let (vault, phrase) = Vault::create(&dir, "correct horse battery staple", Some(KdfParams::fast_for_tests())).unwrap();
+    (vault, phrase.to_string(), dir)
+}
+
+#[test]
+fn create_unlock_and_wrong_passphrase() {
+    let (vault, _phrase, _dir) = create_vault("unlock");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    assert!(!session.is_locked());
+    assert_eq!(session.vault_id().len(), 32);
+
+    assert!(matches!(
+        vault.unlock("wrong passphrase"),
+        Err(JidarError::InvalidCredentials)
+    ));
+}
+
+#[test]
+fn creating_twice_fails() {
+    let (vault, _phrase, dir) = create_vault("twice");
+    assert!(matches!(
+        Vault::create(&dir, "again", Some(KdfParams::fast_for_tests())),
+        Err(JidarError::VaultExists(_))
+    ));
+    assert!(vault.exists());
+}
+
+#[test]
+fn recovery_phrase_unlocks_and_is_strict() {
+    let (vault, phrase, _dir) = create_vault("recovery");
+    let session = vault.unlock_with_recovery(&phrase).unwrap();
+    assert_eq!(session.list_collections().unwrap().len(), 0);
+
+    // A different valid phrase must fail closed.
+    let other = jidar_core::RecoveryPhrase::generate().unwrap();
+    assert!(vault.unlock_with_recovery(other.as_str()).is_err());
+
+    // Garbage fails validation.
+    assert!(matches!(
+        vault.unlock_with_recovery("not a real phrase"),
+        Err(JidarError::InvalidRecoveryPhrase)
+    ));
+}
+
+#[test]
+fn passphrase_change_rewraps_only_and_keeps_data_readable() {
+    let (vault, _phrase, _dir) = create_vault("change");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let learning = session
+        .create_collection("Learning", "book", "#3F6B5C", 1)
+        .unwrap();
+    let data = b"the quick brown fox jumps over the lazy dog".to_vec();
+    let file = session
+        .import_file(&learning.id, "notes.txt", Some("text/plain"), &data)
+        .unwrap();
+
+    let header_before = vault.header().unwrap();
+    drop(session);
+
+    vault
+        .change_passphrase("correct horse battery staple", "a new passphrase")
+        .unwrap();
+
+    let header_after = vault.header().unwrap();
+    assert_eq!(header_before.vault_id, header_after.vault_id);
+    assert_eq!(header_before.created_at, header_after.created_at);
+    assert_ne!(header_before.passphrase.ciphertext, header_after.passphrase.ciphertext);
+    assert_ne!(header_before.passphrase.kdf.salt, header_after.passphrase.kdf.salt);
+    // Recovery wrapper untouched.
+    assert_eq!(header_before.recovery, header_after.recovery);
+
+    assert!(matches!(
+        vault.unlock("correct horse battery staple"),
+        Err(JidarError::InvalidCredentials)
+    ));
+    let session = vault.unlock("a new passphrase").unwrap();
+    let collections = session.list_collections().unwrap();
+    assert_eq!(collections.len(), 1);
+    assert_eq!(collections[0].name, "Learning");
+    assert_eq!(session.read_file(&file.id).unwrap().as_slice(), data.as_slice());
+}
+
+#[test]
+fn collections_crud_and_encrypted_metadata() {
+    let (vault, _phrase, dir) = create_vault("collections");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+
+    let a = session.create_collection("Learning", "book", "#111111", 1).unwrap();
+    let b = session.create_collection("Finance", "wallet", "#222222", 2).unwrap();
+
+    let listed = session.list_collections().unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0], a);
+    assert_eq!(listed[1], b);
+
+    session.rename_collection(&a.id, "Deep Learning").unwrap();
+    session
+        .update_collection(&b.id, "Finance", "wallet", "#333333", 0)
+        .unwrap();
+    let listed = session.list_collections().unwrap();
+    assert_eq!(listed[0].id, b.id);
+    assert_eq!(listed[0].colour, "#333333");
+    assert_eq!(listed[1].name, "Deep Learning");
+
+    // Metadata must not appear in plaintext anywhere on disk.
+    drop(session);
+    let db_bytes = fs::read(dir.join("vault.db")).unwrap();
+    let header_bytes = fs::read(dir.join("header")).unwrap();
+    for needle in [b"Deep Learning".as_slice(), b"Finance", b"#333333"] {
+        assert!(!db_bytes.windows(needle.len()).any(|w| w == needle));
+        assert!(!header_bytes.windows(needle.len()).any(|w| w == needle));
+    }
+
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    session.delete_collection(&a.id).unwrap();
+    assert_eq!(session.list_collections().unwrap().len(), 1);
+    assert!(matches!(
+        session.delete_collection(&a.id),
+        Err(JidarError::NotFound(_))
+    ));
+}
+
+#[test]
+fn file_encryption_round_trip_ranges_and_recently_deleted() {
+    let (vault, _phrase, dir) = create_vault("files");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let work = session.create_collection("Work", "briefcase", "#444444", 0).unwrap();
+
+    let mut data = Vec::with_capacity(CHUNK_SIZE * 2 + 123);
+    for i in 0..(CHUNK_SIZE * 2 + 123) {
+        data.push((i % 253) as u8);
+    }
+    let file = session
+        .import_file(&work.id, "report.bin", Some("application/octet-stream"), &data)
+        .unwrap();
+    assert_eq!(file.size_bytes as usize, data.len());
+    assert_eq!(file.chunk_count, 3);
+
+    let read = session.read_file(&file.id).unwrap();
+    assert_eq!(read.as_slice(), data.as_slice());
+
+    // Range across a chunk boundary.
+    let start = (CHUNK_SIZE - 50) as u64;
+    let range = session.read_file_range(&file.id, start, 200).unwrap();
+    assert_eq!(range.as_slice(), &data[start as usize..(start + 200) as usize]);
+
+    session.verify_file(&file.id).unwrap();
+    assert_eq!(session.list_files(&work.id, false).unwrap().len(), 1);
+
+    // No plaintext bytes of the file on disk.
+    let mut found_plaintext = false;
+    for entry in fs::read_dir(dir.join("blobs").join(&file.id)).unwrap() {
+        let bytes = fs::read(entry.unwrap().path()).unwrap();
+        if bytes.windows(32).any(|w| w == &data[..32]) {
+            found_plaintext = true;
+        }
+    }
+    assert!(!found_plaintext);
+
+    // Recently deleted: soft delete, restore, then purge.
+    session.delete_file(&file.id).unwrap();
+    assert_eq!(session.list_files(&work.id, false).unwrap().len(), 0);
+    assert_eq!(session.list_files(&work.id, true).unwrap().len(), 1);
+    assert!(session.delete_file(&file.id).is_err());
+
+    session.restore_file(&file.id).unwrap();
+    assert_eq!(session.list_files(&work.id, false).unwrap().len(), 1);
+
+    session.delete_file(&file.id).unwrap();
+    session.purge_file(&file.id).unwrap();
+    assert!(!dir.join("blobs").join(&file.id).exists());
+    assert!(matches!(session.read_file(&file.id), Err(JidarError::NotFound(_))));
+}
+
+#[test]
+fn lock_zeroizes_and_invalidates_the_session() {
+    let (vault, _phrase, _dir) = create_vault("lock");
+    let mut session = vault.unlock("correct horse battery staple").unwrap();
+    session.create_collection("Personal", "home", "#555555", 0).unwrap();
+
+    session.lock();
+    assert!(session.is_locked());
+    assert!(matches!(session.list_collections(), Err(JidarError::Locked)));
+    assert!(matches!(session.create_collection("X", "x", "#000000", 0), Err(JidarError::Locked)));
+    assert!(matches!(session.read_file("nope"), Err(JidarError::Locked)));
+
+    // A fresh unlock works; the vault is unaffected by locking.
+    let again = vault.unlock("correct horse battery staple").unwrap();
+    assert_eq!(again.list_collections().unwrap().len(), 1);
+}
+
+#[test]
+fn header_tamper_fails_closed() {
+    let (vault, _phrase, dir) = create_vault("header-tamper");
+    let header = vault.header().unwrap();
+    assert!(!header.vault_id.is_empty());
+
+    let path = dir.join("header");
+    let mut bytes = fs::read(&path).unwrap();
+    let last = bytes.len() - 3;
+    bytes[last] ^= 0x01;
+    fs::write(&path, bytes).unwrap();
+
+    assert!(vault.unlock("correct horse battery staple").is_err());
+}
+
+#[test]
+fn vault_not_found_is_reported() {
+    let dir = temp_dir("missing");
+    let vault = Vault::new(dir.join("nope"));
+    assert!(matches!(vault.unlock("x"), Err(JidarError::VaultNotFound(_))));
+}

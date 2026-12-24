@@ -59,7 +59,7 @@ No custom ciphers, no custom KDFs, no nonce reuse: every AEAD encryption uses a 
         │
         ├─ HKDF-SHA256("jidar/db-key/v1") ──► SQLCipher database key
         ├─ HKDF-SHA256("jidar/wrap-key/v1") ──► wraps collection keys
-        └─ HKDF-SHA256("jidar/recovery-verify/v1") ──► used to verify recovery re-entry
+        └─ HKDF-SHA256("jidar/meta-key/v1") ──► AEAD-encrypts metadata columns (names, titles, notes, tags)
 ```
 
 - The **Master Key** is random 256-bit, generated on vault creation, and **never derived from the passphrase**. Changing the passphrase re-wraps the Master Key only; no data is re-encrypted.
