@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:pdfrx/pdfrx.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models.dart';
 import '../state/vault_controller.dart';
@@ -24,6 +25,7 @@ class VaultShell extends StatefulWidget {
 class _VaultShellState extends State<VaultShell> {
   String _folderFilter = '';
   String _tagFilter = '';
+  String _linkKindFilter = '';
   bool _dragging = false;
 
   VaultController get c => widget.controller;
@@ -64,6 +66,8 @@ class _VaultShellState extends State<VaultShell> {
         return _secretsPage(context);
       case VaultSection.documents:
         return _documentsPage(context);
+      case VaultSection.links:
+        return _linksPage(context);
       case VaultSection.expiring:
         return _expiringPage(context);
       case VaultSection.favourites:
@@ -990,6 +994,408 @@ class _VaultShellState extends State<VaultShell> {
     );
   }
 
+  // ---------------------------------------------------------------- links
+
+  IconData _linkIcon(String kind) {
+    switch (kind) {
+      case 'youtube_video':
+        return Icons.play_circle_outline;
+      case 'youtube_playlist':
+        return Icons.playlist_play;
+      case 'youtube_channel':
+        return Icons.smart_display_outlined;
+      default:
+        return Icons.language_outlined;
+    }
+  }
+
+  void _toast(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _linkThumb(VaultLink link, {double size = 48, bool expand = false}) {
+    final placeholder = Container(
+      width: expand ? double.infinity : size,
+      height: expand ? double.infinity : size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      ),
+      alignment: Alignment.center,
+      child: Icon(_linkIcon(link.kind), size: expand ? 40 : 22),
+    );
+    if (!link.hasThumbnail) return placeholder;
+    return FutureBuilder<Uint8List?>(
+      future: c.linkThumbnail(link.id),
+      builder: (context, snap) {
+        final bytes = snap.data;
+        if (bytes == null || bytes.isEmpty) return placeholder;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.memory(
+            bytes,
+            width: expand ? double.infinity : size,
+            height: expand ? double.infinity : size,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+          ),
+        );
+      },
+    );
+  }
+
+  String _linkSubtitle(VaultLink link) {
+    final tagNames = {for (final t in c.tags) t.id: t.name};
+    final names = c.tagsForItem('link', link.id).map((id) => tagNames[id] ?? '').where((n) => n.isNotEmpty);
+    final parts = <String>[
+      linkKindLabel(link.kind),
+      if (link.site.isNotEmpty) link.site,
+      if (link.status != 'enriched') linkStatusLabel(link.status),
+      ...names,
+    ];
+    return parts.join(' · ');
+  }
+
+  Future<void> _openLink(BuildContext context, VaultLink link) async {
+    try {
+      final opened = await launchUrl(Uri.parse(link.url), mode: LaunchMode.externalApplication);
+      if (!opened) throw Exception('no handler');
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: link.url));
+      if (context.mounted) _toast(context, 'Could not open the browser — link copied instead.');
+    }
+  }
+
+  Widget _linkMenu(BuildContext context, VaultLink link) {
+    final fav = c.favourites.any((f) => f.itemType == 'link' && f.itemId == link.id);
+    return PopupMenuButton<String>(
+      key: Key('link-menu-${link.id}'),
+      tooltip: 'Link actions',
+      onSelected: (action) async {
+        switch (action) {
+          case 'open':
+            await _openLink(context, link);
+          case 'copy':
+            await Clipboard.setData(ClipboardData(text: link.url));
+            if (context.mounted) _toast(context, 'Link copied.');
+          case 'refresh':
+            final error = await c.refreshLink(link.id);
+            if (context.mounted) {
+              _toast(context, error ?? 'Link details refreshed.');
+            }
+          case 'edit':
+            await _editLink(context, link);
+          case 'favourite':
+            await c.toggleFavourite('link', link.id);
+          case 'delete':
+            await c.deleteLink(link.id);
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'open', child: Text('Open in browser')),
+        const PopupMenuItem(value: 'copy', child: Text('Copy link')),
+        const PopupMenuItem(value: 'refresh', child: Text('Refresh details')),
+        const PopupMenuItem(value: 'edit', child: Text('Edit note and tags')),
+        PopupMenuItem(value: 'favourite', child: Text(fav ? 'Remove favourite' : 'Favourite')),
+        const PopupMenuItem(value: 'delete', child: Text('Delete')),
+      ],
+    );
+  }
+
+  Widget _linkTile(BuildContext context, VaultLink link) {
+    final fav = c.favourites.any((f) => f.itemType == 'link' && f.itemId == link.id);
+    return ListTile(
+      key: Key('link-tile-${link.id}'),
+      leading: _linkThumb(link),
+      title: Text(link.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(_linkSubtitle(link), maxLines: 1, overflow: TextOverflow.ellipsis),
+      onTap: () => _openLink(context, link),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (fav) const Icon(Icons.star, size: 18),
+          _linkMenu(context, link),
+        ],
+      ),
+    );
+  }
+
+  Widget _linkCard(BuildContext context, VaultLink link) {
+    final theme = Theme.of(context);
+    return Card(
+      key: Key('link-card-${link.id}'),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openLink(context, link),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: SizedBox(width: double.infinity, child: _linkThumb(link, expand: true))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    link.displayTitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _linkSubtitle(link),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                      _linkMenu(context, link),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _linksPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final collection = c.currentCollection;
+    if (collection == null) {
+      return const Center(child: Text('Create a collection to start saving links.'));
+    }
+    final links = _linkKindFilter.isEmpty
+        ? c.links
+        : c.links.where((l) => l.kind == _linkKindFilter).toList();
+    final pendingCount = c.links.where((l) => l.status == 'pending').length;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Links', style: theme.textTheme.headlineSmall)),
+              IconButton(
+                key: const Key('links-view-toggle'),
+                tooltip: c.viewMode == ItemViewMode.list ? 'Grid view' : 'List view',
+                icon: Icon(c.viewMode == ItemViewMode.list ? Icons.grid_view : Icons.view_list),
+                onPressed: () => c.setViewMode(
+                  c.viewMode == ItemViewMode.list ? ItemViewMode.grid : ItemViewMode.list,
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                key: const Key('add-link-button'),
+                onPressed: () => _addLink(context),
+                icon: const Icon(Icons.add_link),
+                label: const Text('Add link'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                key: const Key('link-filter-all'),
+                label: const Text('All'),
+                selected: _linkKindFilter.isEmpty,
+                onSelected: (_) => setState(() => _linkKindFilter = ''),
+              ),
+              for (final kind in linkKinds)
+                ChoiceChip(
+                  key: Key('link-filter-$kind'),
+                  label: Text(linkKindLabel(kind)),
+                  selected: _linkKindFilter == kind,
+                  onSelected: (_) => setState(() => _linkKindFilter = kind),
+                ),
+            ],
+          ),
+          if (!c.fetchLinkMetadata || pendingCount > 0) ...[
+            const SizedBox(height: 10),
+            Text(
+              !c.fetchLinkMetadata
+                  ? 'Online metadata fetching is off. Links save locally as pending; '
+                      'you can still refresh one from its menu.'
+                  : '$pendingCount link${pendingCount == 1 ? '' : 's'} waiting for details. '
+                      'Refresh from the link menu when you are online.',
+              key: const Key('link-fetch-hint'),
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Expanded(
+            child: links.isEmpty
+                ? Center(child: Text('No links saved yet.', style: theme.textTheme.bodyMedium))
+                : c.viewMode == ItemViewMode.grid
+                    ? GridView.builder(
+                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 260,
+                          mainAxisExtent: 230,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                        ),
+                        itemCount: links.length,
+                        itemBuilder: (context, i) => _linkCard(context, links[i]),
+                      )
+                    : ListView.separated(
+                        itemCount: links.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, i) => _linkTile(context, links[i]),
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addLink(BuildContext context) async {
+    final urlCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add link'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('link-url'),
+                controller: urlCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'URL',
+                  hintText: 'https://…',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('link-notes-field'),
+                controller: notesCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Note (optional)'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('link-save'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (submitted != true) return;
+    final url = urlCtrl.text.trim();
+    if (url.isEmpty) {
+      if (context.mounted) _toast(context, 'Enter a link to save.');
+      return;
+    }
+    final error = await c.addLink(url, notes: notesCtrl.text.trim());
+    if (error != null && context.mounted) _toast(context, error);
+  }
+
+  Future<void> _editLink(BuildContext context, VaultLink link) async {
+    final titleCtrl = TextEditingController(text: link.title);
+    final notesCtrl = TextEditingController(text: link.notes);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Edit link'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(link.url, style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('link-title-field'),
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(labelText: 'Title'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('link-note-field'),
+                    controller: notesCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Note'),
+                  ),
+                  if (link.playlist.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text('Playlist (${link.playlist.length} items in snapshot)',
+                        style: Theme.of(context).textTheme.titleSmall),
+                    const SizedBox(height: 4),
+                    for (final entry in link.playlist.take(8))
+                      Text(entry.title.isEmpty ? entry.url : entry.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ],
+                  const SizedBox(height: 12),
+                  Text('Tags', style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 4),
+                  if (c.tags.isEmpty)
+                    const Text('No tags in this collection yet.')
+                  else
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final tag in c.tags)
+                          FilterChip(
+                            label: Text(tag.name),
+                            selected: c.tagsForItem('link', link.id).contains(tag.id),
+                            onSelected: (_) async {
+                              await c.toggleItemTag('link', link.id, tag.id);
+                              setState(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('link-update'),
+              onPressed: () async {
+                await c.updateLink(
+                  link.id,
+                  folderId: link.folderId,
+                  title: titleCtrl.text.trim(),
+                  notes: notesCtrl.text.trim(),
+                );
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _expiringPage(BuildContext context) {
     final theme = Theme.of(context);
     final items = c.expiringItems;
@@ -1520,7 +1926,8 @@ class _VaultShellState extends State<VaultShell> {
     final isEmpty = c.deletedFiles.isEmpty &&
         c.deletedNotes.isEmpty &&
         c.deletedSecrets.isEmpty &&
-        c.deletedDocuments.isEmpty;
+        c.deletedDocuments.isEmpty &&
+        c.deletedLinks.isEmpty;
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -1605,6 +2012,25 @@ class _VaultShellState extends State<VaultShell> {
                                 tooltip: 'Delete forever',
                                 icon: const Icon(Icons.delete_forever_outlined),
                                 onPressed: () => c.purgeSecret(secret.id),
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (final link in c.deletedLinks)
+                        ListTile(
+                          leading: const Icon(Icons.link_outlined),
+                          title: Text(link.displayTitle),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextButton(
+                                onPressed: () => c.restoreLink(link.id),
+                                child: const Text('Restore'),
+                              ),
+                              IconButton(
+                                tooltip: 'Delete forever',
+                                icon: const Icon(Icons.delete_forever_outlined),
+                                onPressed: () => c.purgeLink(link.id),
                               ),
                             ],
                           ),
@@ -1696,6 +2122,22 @@ class _VaultShellState extends State<VaultShell> {
             leading: const Icon(Icons.password_outlined),
             title: const Text('Change passphrase'),
             onTap: () => _changePassphrase(context),
+          ),
+          const SizedBox(height: 12),
+          Text('Links', style: theme.textTheme.titleMedium),
+          ListTile(
+            key: const Key('fetch-link-metadata'),
+            leading: const Icon(Icons.travel_explore_outlined),
+            title: const Text('Fetch link metadata online'),
+            subtitle: const Text(
+              'Looks up titles, descriptions and thumbnails for saved links. '
+              'Off means links stay local and pending.',
+            ),
+            trailing: Switch(
+              value: c.fetchLinkMetadata,
+              onChanged: (v) => c.setFetchLinkMetadata(v),
+            ),
+            onTap: () => c.setFetchLinkMetadata(!c.fetchLinkMetadata),
           ),
           const SizedBox(height: 12),
           Text('Backup', style: theme.textTheme.titleMedium),
@@ -2069,6 +2511,7 @@ class _Sidebar extends StatelessWidget {
                 _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
                 _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
                 _navItem(context, VaultSection.documents, Icons.badge_outlined, 'Documents'),
+                _navItem(context, VaultSection.links, Icons.link_outlined, 'Links'),
                 _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
                 _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
                 _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),

@@ -5,7 +5,21 @@ use rusqlite::Connection;
 use crate::crypto::{aad, aead_decrypt, aead_encrypt, hex_encode, KEY_LEN};
 use crate::error::{JidarError, Result};
 
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
+
+/// v4: link kinds, duplicate-detection HMACs, enrichment status, thumbnails and vault settings.
+pub const SCHEMA_V4: &str = r#"
+ALTER TABLE links ADD COLUMN kind TEXT NOT NULL DEFAULT 'web_page';
+ALTER TABLE links ADD COLUMN url_hmac BLOB;
+ALTER TABLE links ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE links ADD COLUMN thumbnail_blob_id TEXT;
+CREATE INDEX idx_links_collection_hmac ON links(collection_id, url_hmac);
+CREATE INDEX idx_links_collection ON links(collection_id, deleted_at);
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+"#;
 
 /// v3: document categories, number/dates/custom fields, attached scans and a search index.
 pub const SCHEMA_V3: &str = r#"
@@ -172,8 +186,10 @@ pub fn open_encrypted(path: &Path, db_key: &[u8; KEY_LEN]) -> Result<Connection>
         .map_err(|e| JidarError::Storage(format!("cannot set database key: {e}")))?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| JidarError::Storage(format!("cannot configure database: {e}")))?;
-    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
-        .map_err(|e| JidarError::Storage(format!("cannot read encrypted database: {e}")))?;
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map_err(|e| JidarError::Storage(format!("cannot read encrypted database: {e}")))?;
     Ok(conn)
 }
 
@@ -233,6 +249,22 @@ pub fn migrate(conn: &Connection) -> Result<u32> {
         }
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
+            [crate::header::now_unix() as i64],
+        )
+        .map_err(|e| JidarError::Storage(format!("cannot record schema version: {e}")))?;
+        conn.execute_batch("COMMIT;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+    }
+
+    if current < 4 {
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if let Err(e) = conn.execute_batch(SCHEMA_V4) {
+            let _ = conn.execute_batch("ROLLBACK;");
+            return Err(JidarError::Storage(format!("schema v4 failed: {e}")));
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?1)",
             [crate::header::now_unix() as i64],
         )
         .map_err(|e| JidarError::Storage(format!("cannot record schema version: {e}")))?;

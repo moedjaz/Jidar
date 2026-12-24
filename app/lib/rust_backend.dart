@@ -614,4 +614,96 @@ class RustVaultBackend implements VaultBackend {
                 daysLeft: i.daysLeft,
               ))
           .toList();
+
+  VaultLink _link(rust.BridgeLink l) => VaultLink(
+        id: l.id,
+        collectionId: l.collectionId,
+        folderId: l.folderId,
+        kind: l.kind,
+        url: l.url,
+        title: l.title,
+        description: l.description,
+        site: l.site,
+        durationSecs: l.durationSecs,
+        publishedAt: l.publishedAt,
+        playlist: l.playlist
+            .map((p) => PlaylistEntry(title: p.title, url: p.url))
+            .toList(),
+        notes: l.notes,
+        status: l.status,
+        hasThumbnail: l.hasThumbnail,
+        deletedAt: l.deletedAt,
+        createdAt: l.createdAt,
+        updatedAt: l.updatedAt,
+      );
+
+  @override
+  Future<List<VaultLink>> listLinks(int handle, String collectionId, {bool includeDeleted = false}) async =>
+      (await rust.listLinks(
+        handle: _h(handle),
+        collectionId: collectionId,
+        includeDeleted: includeDeleted,
+      ))
+          .map(_link)
+          .toList();
+
+  @override
+  Future<VaultLink> addLink(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String url,
+    required String notes,
+  }) async =>
+      _link(await rust.addLink(
+        handle: _h(handle),
+        collectionId: collectionId,
+        folderId: folderId,
+        url: url,
+        notes: notes,
+      ));
+
+  @override
+  Future<VaultLink> updateLink(
+    int handle,
+    String linkId, {
+    required String folderId,
+    required String title,
+    required String notes,
+  }) async =>
+      _link(await rust.updateLink(
+        handle: _h(handle),
+        linkId: linkId,
+        folderId: folderId,
+        title: title,
+        notes: notes,
+      ));
+
+  @override
+  Future<VaultLink> enrichLink(int handle, String linkId) async =>
+      _link(await rust.enrichLink(handle: _h(handle), linkId: linkId));
+
+  @override
+  Future<void> deleteLink(int handle, String linkId) =>
+      rust.deleteLink(handle: _h(handle), linkId: linkId);
+
+  @override
+  Future<void> restoreLink(int handle, String linkId) =>
+      rust.restoreLink(handle: _h(handle), linkId: linkId);
+
+  @override
+  Future<void> purgeLink(int handle, String linkId) =>
+      rust.purgeLink(handle: _h(handle), linkId: linkId);
+
+  @override
+  Future<Uint8List> linkThumbnail(int handle, String linkId) =>
+      rust.linkThumbnail(handle: _h(handle), linkId: linkId);
+
+  @override
+  Future<String> getSetting(int handle, String key, String defaultValue) =>
+      rust.getSetting(handle: _h(handle), key: key, defaultValue: defaultValue);
+
+  @override
+  Future<void> setSetting(int handle, String key, String value) =>
+      rust.setSetting(handle: _h(handle), key: key, value: value);
 }

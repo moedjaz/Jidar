@@ -60,10 +60,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeItemTag dco_decode_bridge_item_tag(dynamic raw);
 
   @protected
+  BridgeLink dco_decode_bridge_link(dynamic raw);
+
+  @protected
   BridgeNote dco_decode_bridge_note(dynamic raw);
 
   @protected
   BridgeNoteTag dco_decode_bridge_note_tag(dynamic raw);
+
+  @protected
+  BridgePlaylistEntry dco_decode_bridge_playlist_entry(dynamic raw);
 
   @protected
   BridgeSearchHit dco_decode_bridge_search_hit(dynamic raw);
@@ -108,10 +114,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BridgeItemTag> dco_decode_list_bridge_item_tag(dynamic raw);
 
   @protected
+  List<BridgeLink> dco_decode_list_bridge_link(dynamic raw);
+
+  @protected
   List<BridgeNote> dco_decode_list_bridge_note(dynamic raw);
 
   @protected
   List<BridgeNoteTag> dco_decode_list_bridge_note_tag(dynamic raw);
+
+  @protected
+  List<BridgePlaylistEntry> dco_decode_list_bridge_playlist_entry(dynamic raw);
 
   @protected
   List<BridgeSearchHit> dco_decode_list_bridge_search_hit(dynamic raw);
@@ -180,10 +192,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeItemTag sse_decode_bridge_item_tag(SseDeserializer deserializer);
 
   @protected
+  BridgeLink sse_decode_bridge_link(SseDeserializer deserializer);
+
+  @protected
   BridgeNote sse_decode_bridge_note(SseDeserializer deserializer);
 
   @protected
   BridgeNoteTag sse_decode_bridge_note_tag(SseDeserializer deserializer);
+
+  @protected
+  BridgePlaylistEntry sse_decode_bridge_playlist_entry(
+    SseDeserializer deserializer,
+  );
 
   @protected
   BridgeSearchHit sse_decode_bridge_search_hit(SseDeserializer deserializer);
@@ -244,10 +264,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<BridgeLink> sse_decode_list_bridge_link(SseDeserializer deserializer);
+
+  @protected
   List<BridgeNote> sse_decode_list_bridge_note(SseDeserializer deserializer);
 
   @protected
   List<BridgeNoteTag> sse_decode_list_bridge_note_tag(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BridgePlaylistEntry> sse_decode_list_bridge_playlist_entry(
     SseDeserializer deserializer,
   );
 
@@ -340,10 +368,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bridge_item_tag(BridgeItemTag self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bridge_link(BridgeLink self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bridge_note(BridgeNote self, SseSerializer serializer);
 
   @protected
   void sse_encode_bridge_note_tag(BridgeNoteTag self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bridge_playlist_entry(
+    BridgePlaylistEntry self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bridge_search_hit(
@@ -418,6 +455,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_bridge_link(
+    List<BridgeLink> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_bridge_note(
     List<BridgeNote> self,
     SseSerializer serializer,
@@ -426,6 +469,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_bridge_note_tag(
     List<BridgeNoteTag> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bridge_playlist_entry(
+    List<BridgePlaylistEntry> self,
     SseSerializer serializer,
   );
 

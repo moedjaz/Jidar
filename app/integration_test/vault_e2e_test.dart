@@ -117,6 +117,33 @@ void main() {
     expect(pairs.single.tagId, tag.id);
     await backend.updateNote(handle, note.id, 'First note', 'updated body');
 
+    final link = await backend.addLink(
+      handle,
+      collection.id,
+      folderId: '',
+      url: 'https://youtu.be/dQw4w9WgXcQ?si=share',
+      notes: 'watch later',
+    );
+    expect(link.kind, 'youtube_video');
+    expect(link.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(link.status, 'pending');
+    var duplicateRejected = false;
+    try {
+      await backend.addLink(
+        handle,
+        collection.id,
+        folderId: '',
+        url: 'https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1',
+        notes: '',
+      );
+    } catch (_) {
+      duplicateRejected = true;
+    }
+    expect(duplicateRejected, isTrue);
+    await backend.setSetting(handle, 'fetch_link_metadata', 'false');
+    expect(await backend.getSetting(handle, 'fetch_link_metadata', 'true'), 'false');
+    await backend.setSetting(handle, 'fetch_link_metadata', 'true');
+
     final backupPath = '${tmp.path}${Platform.pathSeparator}backup.jbkp';
     final info = await backend.createBackup(handle, backupPath);
     expect(info.entryCount, greaterThanOrEqualTo(4));
@@ -134,6 +161,9 @@ void main() {
     expect(restoredBytes.length, data.length);
     final restoredNotes = await backend.listNotes(restoredHandle, collection.id);
     expect(restoredNotes.single.body, 'updated body');
+    final restoredLinks = await backend.listLinks(restoredHandle, collection.id);
+    expect(restoredLinks.single.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(restoredLinks.single.notes, 'watch later');
     await backend.lock(restoredHandle);
   });
 }

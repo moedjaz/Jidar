@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_tag`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_tag`, `with_session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -635,6 +635,85 @@ Future<List<BridgeExpiringItem>> expiringItems({
   withinDays: withinDays,
 );
 
+Future<List<BridgeLink>> listLinks({
+  required BigInt handle,
+  required String collectionId,
+  required bool includeDeleted,
+}) => RustLib.instance.api.crateApiListLinks(
+  handle: handle,
+  collectionId: collectionId,
+  includeDeleted: includeDeleted,
+);
+
+Future<BridgeLink> addLink({
+  required BigInt handle,
+  required String collectionId,
+  required String folderId,
+  required String url,
+  required String notes,
+}) => RustLib.instance.api.crateApiAddLink(
+  handle: handle,
+  collectionId: collectionId,
+  folderId: folderId,
+  url: url,
+  notes: notes,
+);
+
+Future<BridgeLink> updateLink({
+  required BigInt handle,
+  required String linkId,
+  required String folderId,
+  required String title,
+  required String notes,
+}) => RustLib.instance.api.crateApiUpdateLink(
+  handle: handle,
+  linkId: linkId,
+  folderId: folderId,
+  title: title,
+  notes: notes,
+);
+
+/// Fetches metadata for a link over the network (the only network path in Jidar).
+Future<BridgeLink> enrichLink({
+  required BigInt handle,
+  required String linkId,
+}) => RustLib.instance.api.crateApiEnrichLink(handle: handle, linkId: linkId);
+
+Future<void> deleteLink({required BigInt handle, required String linkId}) =>
+    RustLib.instance.api.crateApiDeleteLink(handle: handle, linkId: linkId);
+
+Future<void> restoreLink({required BigInt handle, required String linkId}) =>
+    RustLib.instance.api.crateApiRestoreLink(handle: handle, linkId: linkId);
+
+Future<void> purgeLink({required BigInt handle, required String linkId}) =>
+    RustLib.instance.api.crateApiPurgeLink(handle: handle, linkId: linkId);
+
+Future<Uint8List> linkThumbnail({
+  required BigInt handle,
+  required String linkId,
+}) =>
+    RustLib.instance.api.crateApiLinkThumbnail(handle: handle, linkId: linkId);
+
+Future<String> getSetting({
+  required BigInt handle,
+  required String key,
+  required String defaultValue,
+}) => RustLib.instance.api.crateApiGetSetting(
+  handle: handle,
+  key: key,
+  defaultValue: defaultValue,
+);
+
+Future<void> setSetting({
+  required BigInt handle,
+  required String key,
+  required String value,
+}) => RustLib.instance.api.crateApiSetSetting(
+  handle: handle,
+  key: key,
+  value: value,
+);
+
 class BridgeBackupInfo {
   final String destination;
   final PlatformInt64 bytes;
@@ -975,6 +1054,89 @@ class BridgeItemTag {
           tagId == other.tagId;
 }
 
+class BridgeLink {
+  final String id;
+  final String collectionId;
+  final String folderId;
+  final String kind;
+  final String url;
+  final String title;
+  final String description;
+  final String site;
+  final PlatformInt64 durationSecs;
+  final String publishedAt;
+  final List<BridgePlaylistEntry> playlist;
+  final String notes;
+  final String status;
+  final bool hasThumbnail;
+  final PlatformInt64 deletedAt;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const BridgeLink({
+    required this.id,
+    required this.collectionId,
+    required this.folderId,
+    required this.kind,
+    required this.url,
+    required this.title,
+    required this.description,
+    required this.site,
+    required this.durationSecs,
+    required this.publishedAt,
+    required this.playlist,
+    required this.notes,
+    required this.status,
+    required this.hasThumbnail,
+    required this.deletedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      collectionId.hashCode ^
+      folderId.hashCode ^
+      kind.hashCode ^
+      url.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      site.hashCode ^
+      durationSecs.hashCode ^
+      publishedAt.hashCode ^
+      playlist.hashCode ^
+      notes.hashCode ^
+      status.hashCode ^
+      hasThumbnail.hashCode ^
+      deletedAt.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeLink &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          collectionId == other.collectionId &&
+          folderId == other.folderId &&
+          kind == other.kind &&
+          url == other.url &&
+          title == other.title &&
+          description == other.description &&
+          site == other.site &&
+          durationSecs == other.durationSecs &&
+          publishedAt == other.publishedAt &&
+          playlist == other.playlist &&
+          notes == other.notes &&
+          status == other.status &&
+          hasThumbnail == other.hasThumbnail &&
+          deletedAt == other.deletedAt &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
+}
+
 class BridgeNote {
   final String id;
   final String collectionId;
@@ -1034,6 +1196,24 @@ class BridgeNoteTag {
           runtimeType == other.runtimeType &&
           noteId == other.noteId &&
           tagId == other.tagId;
+}
+
+class BridgePlaylistEntry {
+  final String title;
+  final String url;
+
+  const BridgePlaylistEntry({required this.title, required this.url});
+
+  @override
+  int get hashCode => title.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgePlaylistEntry &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          url == other.url;
 }
 
 class BridgeSearchHit {
