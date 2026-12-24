@@ -1,8 +1,9 @@
-mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. This line may not be accurate, and you can change it according to your needs. */
 //! Jidar core: cryptography, vault storage and encrypted file storage.
 //!
 //! Pure Rust, no network, no telemetry, no UI. See `specs/architecture.md` for the
 //! approved design this crate implements.
+
+mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. This line may not be accurate, and you can change it according to your needs. */
 
 pub mod api;
 pub mod blob;
