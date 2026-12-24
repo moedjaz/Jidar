@@ -47,7 +47,11 @@ impl Session {
             .map_err(|e| JidarError::Storage(e.to_string()))?;
         for row in note_rows {
             let (id, title_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
-            let title = open_text(&meta_key, &meta_aad(self.vault_id(), "notes", "title", &id), &title_blob)?;
+            let title = open_text(
+                &meta_key,
+                &meta_aad(self.vault_id(), "notes", "title", &id),
+                &title_blob,
+            )?;
             hits.push(SearchHit {
                 item_type: "note".into(),
                 item_id: id,
@@ -69,7 +73,11 @@ impl Session {
             .map_err(|e| JidarError::Storage(e.to_string()))?;
         for row in file_rows {
             let (id, name_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
-            let title = open_text(&meta_key, &meta_aad(self.vault_id(), "files", "name", &id), &name_blob)?;
+            let title = open_text(
+                &meta_key,
+                &meta_aad(self.vault_id(), "files", "name", &id),
+                &name_blob,
+            )?;
             hits.push(SearchHit {
                 item_type: "file".into(),
                 item_id: id,
@@ -91,7 +99,11 @@ impl Session {
             .map_err(|e| JidarError::Storage(e.to_string()))?;
         for row in secret_rows {
             let (id, title_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
-            let title = open_text(&meta_key, &meta_aad(self.vault_id(), "secrets", "title", &id), &title_blob)?;
+            let title = open_text(
+                &meta_key,
+                &meta_aad(self.vault_id(), "secrets", "title", &id),
+                &title_blob,
+            )?;
             hits.push(SearchHit {
                 item_type: "secret".into(),
                 item_id: id,
@@ -113,9 +125,40 @@ impl Session {
             .map_err(|e| JidarError::Storage(e.to_string()))?;
         for row in doc_rows {
             let (id, title_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
-            let title = open_text(&meta_key, &meta_aad(self.vault_id(), "documents", "title", &id), &title_blob)?;
+            let title = open_text(
+                &meta_key,
+                &meta_aad(self.vault_id(), "documents", "title", &id),
+                &title_blob,
+            )?;
             hits.push(SearchHit {
                 item_type: "document".into(),
+                item_id: id,
+                title,
+            });
+        }
+
+        let mut link_stmt = conn
+            .prepare(
+                "SELECT l.id, l.title FROM fts_links f JOIN links l ON l.id = f.item_id
+                 WHERE fts_links MATCH ?1 AND f.collection_id = ?2 AND l.deleted_at IS NULL
+                 ORDER BY l.updated_at DESC LIMIT 50",
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let link_rows = link_stmt
+            .query_map(params![match_expr, collection_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
+            })
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        for row in link_rows {
+            let (id, title_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
+            let title = open_opt_text(
+                &meta_key,
+                &meta_aad(self.vault_id(), "links", "title", &id),
+                title_blob,
+            )?
+            .unwrap_or_default();
+            hits.push(SearchHit {
+                item_type: "link".into(),
                 item_id: id,
                 title,
             });
@@ -151,7 +194,9 @@ impl Session {
             .prepare("SELECT item_type, item_id FROM favourites WHERE collection_id = ?1 ORDER BY created_at DESC")
             .map_err(|e| JidarError::Storage(e.to_string()))?;
         let rows = stmt
-            .query_map(params![collection_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .query_map(params![collection_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
             .map_err(|e| JidarError::Storage(e.to_string()))?;
         let mut out = Vec::new();
         for row in rows {

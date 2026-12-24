@@ -56,7 +56,11 @@ impl BlobStore {
         for index in 0..chunk_count {
             let start = index as usize * CHUNK_SIZE;
             let end = ((index as usize + 1) * CHUNK_SIZE).min(data.len());
-            let chunk = if start < data.len() { &data[start..end] } else { &[] };
+            let chunk = if start < data.len() {
+                &data[start..end]
+            } else {
+                &[]
+            };
             let final_chunk = index + 1 == chunk_count;
             let aad = chunk_aad(id, index, chunk_count, final_chunk);
             let ct = aead_encrypt(key, &aad, chunk)?;
@@ -74,11 +78,20 @@ impl BlobStore {
         })
     }
 
-    fn read_chunk(&self, key: &[u8; KEY_LEN], meta: &BlobMeta, index: u64) -> Result<Zeroizing<Vec<u8>>> {
+    fn read_chunk(
+        &self,
+        key: &[u8; KEY_LEN],
+        meta: &BlobMeta,
+        index: u64,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let path = self.chunk_path(&meta.id, index);
-        let ct = fs::read(&path)
-            .map_err(|_| JidarError::Integrity)?;
-        let aad = chunk_aad(&meta.id, index, meta.chunk_count, index + 1 == meta.chunk_count);
+        let ct = fs::read(&path).map_err(|_| JidarError::Integrity)?;
+        let aad = chunk_aad(
+            &meta.id,
+            index,
+            meta.chunk_count,
+            index + 1 == meta.chunk_count,
+        );
         aead_decrypt(key, &aad, &ct)
     }
 
@@ -123,6 +136,26 @@ impl BlobStore {
                 return Err(JidarError::Integrity);
             }
             out.extend_from_slice(&pt[from..to]);
+        }
+        Ok(out)
+    }
+
+    /// Decrypts a blob when only its id is known (small derived-key blobs such as link thumbnails).
+    pub fn read_by_id(&self, key: &[u8; KEY_LEN], id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        let mut count: u64 = 0;
+        while self.chunk_path(id, count).exists() {
+            count += 1;
+        }
+        if count == 0 {
+            return Err(JidarError::Integrity);
+        }
+        let mut out = Zeroizing::new(Vec::new());
+        for index in 0..count {
+            let path = self.chunk_path(id, index);
+            let ct = fs::read(&path).map_err(|_| JidarError::Integrity)?;
+            let aad = chunk_aad(id, index, count, index + 1 == count);
+            let pt = aead_decrypt(key, &aad, &ct)?;
+            out.extend_from_slice(&pt);
         }
         Ok(out)
     }
@@ -175,7 +208,9 @@ mod tests {
         let key = random_key();
 
         for data in [&b""[..], &b"hello jidar"[..]] {
-            let meta = store.write(&key, &crate::crypto::random_hex(8), data).unwrap();
+            let meta = store
+                .write(&key, &crate::crypto::random_hex(8), data)
+                .unwrap();
             assert_eq!(meta.chunk_count, 1);
             let out = store.read(&key, &meta).unwrap();
             assert_eq!(&out[..], data);
@@ -209,7 +244,9 @@ mod tests {
         assert_eq!(&range[..], &data[start as usize..(start + len) as usize]);
 
         // Range past the end clamps.
-        let range = store.read_range(&key, &meta, data.len() as u64 - 10, 1000).unwrap();
+        let range = store
+            .read_range(&key, &meta, data.len() as u64 - 10, 1000)
+            .unwrap();
         assert_eq!(&range[..], &data[data.len() - 10..]);
     }
 

@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../backend.dart';
 import '../models.dart';
 
-enum VaultSection { files, notes, documents, secrets, expiring, favourites, deleted, search, settings }
+enum VaultSection { files, notes, documents, secrets, links, expiring, favourites, deleted, search, settings }
 
 enum ItemViewMode { list, grid }
 
@@ -47,6 +47,10 @@ class VaultController extends ChangeNotifier {
   List<VaultDocument> _documents = [];
   List<VaultDocument> _deletedDocuments = [];
   List<ExpiringItem> _expiringItems = [];
+  List<VaultLink> _links = [];
+  List<VaultLink> _deletedLinks = [];
+  bool _fetchLinkMetadata = true;
+  final Map<String, Uint8List?> _linkThumbnails = {};
   List<SearchResult> _searchHits = [];
   StorageUsage? _usage;
 
@@ -84,6 +88,9 @@ class VaultController extends ChangeNotifier {
   List<VaultDocument> get documents => _documents;
   List<VaultDocument> get deletedDocuments => _deletedDocuments;
   List<ExpiringItem> get expiringItems => _expiringItems;
+  List<VaultLink> get links => _links;
+  List<VaultLink> get deletedLinks => _deletedLinks;
+  bool get fetchLinkMetadata => _fetchLinkMetadata;
 
   Set<String> tagsForItem(String itemType, String itemId) => _itemTags
       .where((t) => t.itemType == itemType && t.itemId == itemId)
@@ -193,6 +200,9 @@ class VaultController extends ChangeNotifier {
     _secrets = [];
     _deletedSecrets = [];
     _itemTags = [];
+    _links = [];
+    _deletedLinks = [];
+    _linkThumbnails.clear();
     _folders = [];
     _favourites = [];
     _searchHits = [];
@@ -266,6 +276,10 @@ class VaultController extends ChangeNotifier {
     _documents = await backend.listDocuments(handle, collection.id);
     _deletedDocuments = await backend.listDocuments(handle, collection.id, includeDeleted: true).then((all) => all.where((d) => d.isDeleted).toList());
     _expiringItems = await backend.expiringItems(handle, collection.id, 30);
+    _links = await backend.listLinks(handle, collection.id);
+    _deletedLinks = await backend.listLinks(handle, collection.id, includeDeleted: true)
+        .then((all) => all.where((l) => l.isDeleted).toList());
+    _fetchLinkMetadata = (await backend.getSetting(handle, 'fetch_link_metadata', 'true')) != 'false';
     _tags = await backend.listTags(handle, collection.id);
     _noteTags = await backend.listNoteTags(handle, collection.id);
     _usage = await backend.storageUsage(handle, collection.id);
@@ -571,6 +585,107 @@ class VaultController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Saves a link locally. When online fetching is on, metadata is fetched
+  /// afterwards; an offline or failed fetch leaves the link pending for later.
+  Future<String?> addLink(String url, {String notes = '', String folderId = ''}) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return null;
+    try {
+      final created = await backend.addLink(
+        handle,
+        collection.id,
+        folderId: folderId,
+        url: url,
+        notes: notes,
+      );
+      await _loadCurrent();
+      notifyListeners();
+      if (_fetchLinkMetadata) {
+        await _enrichQuietly(handle, created.id);
+      }
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    }
+  }
+
+  Future<void> _enrichQuietly(int handle, String linkId) async {
+    try {
+      await backend.enrichLink(handle, linkId);
+    } catch (_) {
+      // Offline or unreachable: the link stays pending and can be refreshed later.
+    }
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<String?> refreshLink(String linkId) async {
+    final handle = _handle;
+    if (handle == null) return null;
+    try {
+      await backend.enrichLink(handle, linkId);
+      _linkThumbnails.remove(linkId);
+      await _loadCurrent();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    }
+  }
+
+  Future<void> updateLink(
+    String linkId, {
+    required String folderId,
+    required String title,
+    required String notes,
+  }) async {
+    await backend.updateLink(_handle!, linkId, folderId: folderId, title: title, notes: notes);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> deleteLink(String linkId) async {
+    await backend.deleteLink(_handle!, linkId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> restoreLink(String linkId) async {
+    await backend.restoreLink(_handle!, linkId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> purgeLink(String linkId) async {
+    await backend.purgeLink(_handle!, linkId);
+    _linkThumbnails.remove(linkId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<Uint8List?> linkThumbnail(String linkId) async {
+    if (_linkThumbnails.containsKey(linkId)) return _linkThumbnails[linkId];
+    final handle = _handle;
+    if (handle == null) return null;
+    Uint8List? bytes;
+    try {
+      bytes = await backend.linkThumbnail(handle, linkId);
+    } catch (_) {
+      bytes = null;
+    }
+    _linkThumbnails[linkId] = bytes;
+    return bytes;
+  }
+
+  Future<void> setFetchLinkMetadata(bool enabled) async {
+    final handle = _handle;
+    if (handle == null) return;
+    _fetchLinkMetadata = enabled;
+    await backend.setSetting(handle, 'fetch_link_metadata', enabled ? 'true' : 'false');
+    notifyListeners();
+  }
+
   Future<void> renameFolder(String folderId, String name) async {
     await backend.renameFolder(_handle!, folderId, name);
     await _loadCurrent();
@@ -667,6 +782,15 @@ class VaultController extends ChangeNotifier {
       return 'That recovery phrase is not valid.';
     }
     if (text.contains('vault is locked')) return 'The vault is locked.';
+    if (text.contains('already saved') || text.contains('Duplicate')) {
+      return 'This link is already saved in this collection.';
+    }
+    if (text.contains('only http and https') || text.contains('Only http and https')) {
+      return 'Only http and https links can be saved.';
+    }
+    if (text.contains('invalid URL') || text.contains('Invalid URL')) {
+      return 'That does not look like a valid link.';
+    }
     return text.replaceFirst('StateError: ', '');
   }
 

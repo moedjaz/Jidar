@@ -237,5 +237,63 @@ void main() {
     expect(find.byKey(const Key('document-Passport')), findsOneWidget);
     expect(find.textContaining('Passport'), findsWidgets);
   });
+
+  testWidgets('links save locally, reject duplicates and filter by kind', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Reading');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('section-links')));
+    await tester.pumpAndSettle();
+    expect(find.text('No links saved yet.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('add-link-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('link-url')), 'https://example.com/guide');
+    await tester.tap(find.byKey(const Key('link-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('example.com'), findsOneWidget);
+
+    // The same URL with tracking parameters is rejected.
+    await tester.tap(find.byKey(const Key('add-link-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('link-url')), 'https://example.com/guide?utm_source=news');
+    await tester.tap(find.byKey(const Key('link-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('This link is already saved in this collection.'), findsOneWidget);
+    expect(find.byType(ListTile), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('add-link-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('link-url')), 'https://youtu.be/dQw4w9WgXcQ');
+    await tester.tap(find.byKey(const Key('link-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube video'), findsOneWidget);
+
+    // Kind chips narrow the list.
+    await tester.tap(find.byKey(const Key('link-filter-youtube_video')));
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube video'), findsOneWidget);
+    expect(find.text('example.com'), findsNothing);
+    await tester.tap(find.byKey(const Key('link-filter-all')));
+    await tester.pumpAndSettle();
+    expect(find.text('example.com'), findsOneWidget);
+
+    // Grid view renders cards with the same links.
+    await tester.tap(find.byKey(const Key('links-view-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byType(GridView), findsOneWidget);
+    expect(find.text('YouTube video'), findsOneWidget);
+  });
 }
 

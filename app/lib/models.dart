@@ -343,6 +343,7 @@ class ExpiringItem {
   final int daysLeft;
 }
 
+<<<<<<< HEAD
 class GlobalSearchHit {
   const GlobalSearchHit({
     required this.itemType,
@@ -350,10 +351,67 @@ class GlobalSearchHit {
     required this.title,
     required this.collectionId,
     required this.collectionName,
+=======
+const List<String> linkKinds = [
+  'youtube_video',
+  'youtube_playlist',
+  'youtube_channel',
+  'web_page',
+];
+
+String linkKindLabel(String kind) {
+  switch (kind) {
+    case 'youtube_video':
+      return 'Video';
+    case 'youtube_playlist':
+      return 'Playlist';
+    case 'youtube_channel':
+      return 'Channel';
+    default:
+      return 'Web page';
+  }
+}
+
+String linkStatusLabel(String status) {
+  switch (status) {
+    case 'enriched':
+      return 'Details fetched';
+    case 'failed':
+      return 'No details found';
+    default:
+      return 'Waiting for details';
+  }
+}
+
+class PlaylistEntry {
+  const PlaylistEntry({required this.title, required this.url});
+  final String title;
+  final String url;
+}
+
+class VaultLink {
+  const VaultLink({
+    required this.id,
+    required this.collectionId,
+    required this.folderId,
+    required this.kind,
+    required this.url,
+    required this.title,
+    required this.description,
+    required this.site,
+    required this.durationSecs,
+    required this.publishedAt,
+    required this.playlist,
+    required this.notes,
+    required this.status,
+    required this.hasThumbnail,
+    required this.deletedAt,
+>>>>>>> origin/main
     required this.createdAt,
     required this.updatedAt,
   });
 
+<<<<<<< HEAD
   final String itemType;
   final String itemId;
   final String title;
@@ -404,4 +462,27 @@ class SmartFolder {
   final int days;
   final bool favouritesOnly;
   final int createdAt;
+=======
+  final String id;
+  final String collectionId;
+  final String folderId;
+  final String kind;
+  final String url;
+  final String title;
+  final String description;
+  final String site;
+  final int durationSecs;
+  final String publishedAt;
+  final List<PlaylistEntry> playlist;
+  final String notes;
+  final String status;
+  final bool hasThumbnail;
+  final int deletedAt;
+  final int createdAt;
+  final int updatedAt;
+
+  bool get isDeleted => deletedAt > 0;
+
+  String get displayTitle => title.trim().isNotEmpty ? title : url;
+>>>>>>> origin/main
 }

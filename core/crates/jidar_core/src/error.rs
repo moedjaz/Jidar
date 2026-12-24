@@ -20,6 +20,8 @@ pub enum JidarError {
     Storage(String),
     #[error("crypto error: {0}")]
     Crypto(String),
+    #[error("already saved: {0}")]
+    Duplicate(String),
 }
 
 pub type Result<T> = std::result::Result<T, JidarError>;
