@@ -255,3 +255,90 @@ class ItemTag {
   final String itemId;
   final String tagId;
 }
+
+const List<String> documentCategories = [
+  'passport',
+  'id_card',
+  'driving_licence',
+  'certificate',
+  'payment_card',
+  'financial_document',
+  'other',
+];
+
+String documentCategoryLabel(String category) {
+  switch (category) {
+    case 'passport':
+      return 'Passport';
+    case 'id_card':
+      return 'ID card';
+    case 'driving_licence':
+      return 'Driving licence';
+    case 'certificate':
+      return 'Certificate';
+    case 'payment_card':
+      return 'Payment card';
+    case 'financial_document':
+      return 'Financial document';
+    default:
+      return 'Other';
+  }
+}
+
+class DocumentField {
+  const DocumentField({required this.label, required this.value});
+  final String label;
+  final String value;
+}
+
+class VaultDocument {
+  const VaultDocument({
+    required this.id,
+    required this.collectionId,
+    required this.folderId,
+    required this.category,
+    required this.title,
+    required this.number,
+    required this.issueDate,
+    required this.expiry,
+    required this.notes,
+    required this.customFields,
+    required this.fileIds,
+    required this.deletedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String collectionId;
+  final String folderId;
+  final String category;
+  final String title;
+  final String number;
+  final int issueDate;
+  final int expiry;
+  final String notes;
+  final List<DocumentField> customFields;
+  final List<String> fileIds;
+  final int deletedAt;
+  final int createdAt;
+  final int updatedAt;
+
+  bool get isDeleted => deletedAt > 0;
+}
+
+class ExpiringItem {
+  const ExpiringItem({
+    required this.itemType,
+    required this.itemId,
+    required this.title,
+    required this.expiry,
+    required this.daysLeft,
+  });
+
+  final String itemType;
+  final String itemId;
+  final String title;
+  final int expiry;
+  final int daysLeft;
+}

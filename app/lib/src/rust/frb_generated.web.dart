@@ -39,6 +39,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeCollection dco_decode_bridge_collection(dynamic raw);
 
   @protected
+  BridgeDocument dco_decode_bridge_document(dynamic raw);
+
+  @protected
+  BridgeDocumentField dco_decode_bridge_document_field(dynamic raw);
+
+  @protected
+  BridgeExpiringItem dco_decode_bridge_expiring_item(dynamic raw);
+
+  @protected
   BridgeFavourite dco_decode_bridge_favourite(dynamic raw);
 
   @protected
@@ -72,7 +81,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
   List<BridgeCollection> dco_decode_list_bridge_collection(dynamic raw);
+
+  @protected
+  List<BridgeDocument> dco_decode_list_bridge_document(dynamic raw);
+
+  @protected
+  List<BridgeDocumentField> dco_decode_list_bridge_document_field(dynamic raw);
+
+  @protected
+  List<BridgeExpiringItem> dco_decode_list_bridge_expiring_item(dynamic raw);
 
   @protected
   List<BridgeFavourite> dco_decode_list_bridge_favourite(dynamic raw);
@@ -134,6 +155,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeCollection sse_decode_bridge_collection(SseDeserializer deserializer);
 
   @protected
+  BridgeDocument sse_decode_bridge_document(SseDeserializer deserializer);
+
+  @protected
+  BridgeDocumentField sse_decode_bridge_document_field(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BridgeExpiringItem sse_decode_bridge_expiring_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BridgeFavourite sse_decode_bridge_favourite(SseDeserializer deserializer);
 
   @protected
@@ -169,7 +203,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
   List<BridgeCollection> sse_decode_list_bridge_collection(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BridgeDocument> sse_decode_list_bridge_document(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BridgeDocumentField> sse_decode_list_bridge_document_field(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BridgeExpiringItem> sse_decode_list_bridge_expiring_item(
     SseDeserializer deserializer,
   );
 
@@ -255,6 +307,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_bridge_document(
+    BridgeDocument self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bridge_document_field(
+    BridgeDocumentField self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bridge_expiring_item(
+    BridgeExpiringItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bridge_favourite(
     BridgeFavourite self,
     SseSerializer serializer,
@@ -297,8 +367,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_bridge_collection(
     List<BridgeCollection> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bridge_document(
+    List<BridgeDocument> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bridge_document_field(
+    List<BridgeDocumentField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bridge_expiring_item(
+    List<BridgeExpiringItem> self,
     SseSerializer serializer,
   );
 

@@ -197,5 +197,45 @@ void main() {
     expect(find.byKey(const Key('revealed-value')), findsOneWidget);
     expect(find.text('ghp_secret'), findsOneWidget);
   });
+
+  testWidgets('documents are created with category, number and custom fields', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Personal');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('section-documents')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('new-document-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('document-title')), 'Passport');
+    await tester.enterText(find.byKey(const Key('document-number')), 'P1234567');
+    await tester.ensureVisible(find.byKey(const Key('add-doc-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('add-doc-field')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('doc-field-label-0')), 'Country');
+    await tester.enterText(find.byKey(const Key('doc-field-value-0')), 'India');
+    await tester.ensureVisible(find.byKey(const Key('document-save')));
+    await tester.tap(find.byKey(const Key('document-save')));
+    await tester.pumpAndSettle();
+
+    // Dismiss the scan dialog shown after saving.
+    expect(find.byKey(const Key('document-scans-dialog')), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('document-Passport')), findsOneWidget);
+    expect(find.textContaining('Passport'), findsWidgets);
+  });
 }
 

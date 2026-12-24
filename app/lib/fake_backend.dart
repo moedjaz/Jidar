@@ -680,4 +680,193 @@ class FakeVaultBackend implements VaultBackend {
     final vault = _vault(handle);
     return List<ItemTag>.from(_itemTags[vault] ?? []);
   }
+
+  static final Map<String, List<VaultDocument>> _documents = {};
+  static final Map<String, List<String>> _documentFiles = {};
+  static int _docSeq = 1;
+
+  String _docId() => 'doc${_docSeq++}';
+
+  @override
+  Future<List<VaultDocument>> listDocuments(
+    int handle,
+    String collectionId, {
+    bool includeDeleted = false,
+  }) async {
+    final vault = _vault(handle);
+    return (_documents[vault] ?? [])
+        .where((d) => d.collectionId == collectionId && (includeDeleted || !d.isDeleted))
+        .toList();
+  }
+
+  @override
+  Future<VaultDocument> createDocument(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+  }) async {
+    final vault = _vault(handle);
+    final now = _now();
+    final doc = VaultDocument(
+      id: _docId(),
+      collectionId: collectionId,
+      folderId: folderId,
+      category: category,
+      title: title,
+      number: number,
+      issueDate: issueDate,
+      expiry: expiry,
+      notes: notes,
+      customFields: customFields,
+      fileIds: const [],
+      deletedAt: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _documents.putIfAbsent(vault, () => []).add(doc);
+    return doc;
+  }
+
+  @override
+  Future<VaultDocument> updateDocument(
+    int handle,
+    String documentId, {
+    required String folderId,
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+  }) async {
+    final vault = _vault(handle);
+    final list = _documents[vault]!;
+    final i = list.indexWhere((d) => d.id == documentId);
+    if (i < 0) throw StateError('not found');
+    final old = list[i];
+    final updated = VaultDocument(
+      id: old.id,
+      collectionId: old.collectionId,
+      folderId: folderId,
+      category: category,
+      title: title,
+      number: number,
+      issueDate: issueDate,
+      expiry: expiry,
+      notes: notes,
+      customFields: customFields,
+      fileIds: _documentFiles[old.id] ?? const [],
+      deletedAt: old.deletedAt,
+      createdAt: old.createdAt,
+      updatedAt: _now(),
+    );
+    list[i] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteDocument(int handle, String documentId) async {
+    final vault = _vault(handle);
+    final list = _documents[vault]!;
+    final i = list.indexWhere((d) => d.id == documentId);
+    if (i < 0) return;
+    final d = list[i];
+    list[i] = VaultDocument(
+      id: d.id,
+      collectionId: d.collectionId,
+      folderId: d.folderId,
+      category: d.category,
+      title: d.title,
+      number: d.number,
+      issueDate: d.issueDate,
+      expiry: d.expiry,
+      notes: d.notes,
+      customFields: d.customFields,
+      fileIds: d.fileIds,
+      deletedAt: _now(),
+      createdAt: d.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> restoreDocument(int handle, String documentId) async {
+    final vault = _vault(handle);
+    final list = _documents[vault]!;
+    final i = list.indexWhere((d) => d.id == documentId);
+    if (i < 0) return;
+    final d = list[i];
+    list[i] = VaultDocument(
+      id: d.id,
+      collectionId: d.collectionId,
+      folderId: d.folderId,
+      category: d.category,
+      title: d.title,
+      number: d.number,
+      issueDate: d.issueDate,
+      expiry: d.expiry,
+      notes: d.notes,
+      customFields: d.customFields,
+      fileIds: d.fileIds,
+      deletedAt: 0,
+      createdAt: d.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> purgeDocument(int handle, String documentId) async {
+    final vault = _vault(handle);
+    _documents[vault]?.removeWhere((d) => d.id == documentId);
+  }
+
+  @override
+  Future<void> attachDocumentFile(int handle, String documentId, String fileId) async {
+    final list = _documentFiles.putIfAbsent(documentId, () => []);
+    if (!list.contains(fileId)) list.add(fileId);
+  }
+
+  @override
+  Future<void> detachDocumentFile(int handle, String documentId, String fileId) async {
+    _documentFiles[documentId]?.remove(fileId);
+  }
+
+  @override
+  Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays) async {
+    final now = _now();
+    final cutoff = now + withinDays * 86400;
+    final items = <ExpiringItem>[];
+    for (final d in await listDocuments(handle, collectionId)) {
+      if (d.expiry > 0 && d.expiry <= cutoff) {
+        items.add(ExpiringItem(
+          itemType: 'document',
+          itemId: d.id,
+          title: d.title,
+          expiry: d.expiry,
+          daysLeft: (d.expiry - now) ~/ 86400,
+        ));
+      }
+    }
+    for (final s in await listSecrets(handle, collectionId)) {
+      if (s.expiry > 0 && s.expiry <= cutoff) {
+        items.add(ExpiringItem(
+          itemType: 'secret',
+          itemId: s.id,
+          title: s.title,
+          expiry: s.expiry,
+          daysLeft: (s.expiry - now) ~/ 86400,
+        ));
+      }
+    }
+    items.sort((a, b) => a.expiry.compareTo(b.expiry));
+    return items;
+  }
 }
