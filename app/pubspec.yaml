@@ -42,6 +42,7 @@ dependencies:
   pdfrx: ^3.8.2
   jidar_core:
     path: rust_builder
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

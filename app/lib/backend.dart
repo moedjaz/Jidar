@@ -4,7 +4,8 @@ import 'models.dart';
 
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
-abstract class VaultBackend implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend {
+abstract class VaultBackend
+    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -156,4 +157,31 @@ abstract class VaultDocumentBackend {
   Future<void> attachDocumentFile(int handle, String documentId, String fileId);
   Future<void> detachDocumentFile(int handle, String documentId, String fileId);
   Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays);
+}
+
+/// Link vault operations. Adding a link never touches the network; only
+/// `enrichLink` fetches public metadata for it.
+abstract class VaultLinkBackend {
+  Future<List<VaultLink>> listLinks(int handle, String collectionId, {bool includeDeleted = false});
+  Future<VaultLink> addLink(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String url,
+    required String notes,
+  });
+  Future<VaultLink> updateLink(
+    int handle,
+    String linkId, {
+    required String folderId,
+    required String title,
+    required String notes,
+  });
+  Future<VaultLink> enrichLink(int handle, String linkId);
+  Future<void> deleteLink(int handle, String linkId);
+  Future<void> restoreLink(int handle, String linkId);
+  Future<void> purgeLink(int handle, String linkId);
+  Future<Uint8List> linkThumbnail(int handle, String linkId);
+  Future<String> getSetting(int handle, String key, String defaultValue);
+  Future<void> setSetting(int handle, String key, String value);
 }

@@ -12,7 +12,12 @@ fn temp_dir(name: &str) -> PathBuf {
 
 fn create_vault(name: &str) -> (Vault, String, PathBuf) {
     let dir = temp_dir(name);
-    let (vault, phrase) = Vault::create(&dir, "correct horse battery staple", Some(KdfParams::fast_for_tests())).unwrap();
+    let (vault, phrase) = Vault::create(
+        &dir,
+        "correct horse battery staple",
+        Some(KdfParams::fast_for_tests()),
+    )
+    .unwrap();
     (vault, phrase.to_string(), dir)
 }
 
@@ -78,8 +83,14 @@ fn passphrase_change_rewraps_only_and_keeps_data_readable() {
     let header_after = vault.header().unwrap();
     assert_eq!(header_before.vault_id, header_after.vault_id);
     assert_eq!(header_before.created_at, header_after.created_at);
-    assert_ne!(header_before.passphrase.ciphertext, header_after.passphrase.ciphertext);
-    assert_ne!(header_before.passphrase.kdf.salt, header_after.passphrase.kdf.salt);
+    assert_ne!(
+        header_before.passphrase.ciphertext,
+        header_after.passphrase.ciphertext
+    );
+    assert_ne!(
+        header_before.passphrase.kdf.salt,
+        header_after.passphrase.kdf.salt
+    );
     // Recovery wrapper untouched.
     assert_eq!(header_before.recovery, header_after.recovery);
 
@@ -91,7 +102,10 @@ fn passphrase_change_rewraps_only_and_keeps_data_readable() {
     let collections = session.list_collections().unwrap();
     assert_eq!(collections.len(), 1);
     assert_eq!(collections[0].name, "Learning");
-    assert_eq!(session.read_file(&file.id).unwrap().as_slice(), data.as_slice());
+    assert_eq!(
+        session.read_file(&file.id).unwrap().as_slice(),
+        data.as_slice()
+    );
 }
 
 #[test]
@@ -99,8 +113,12 @@ fn collections_crud_and_encrypted_metadata() {
     let (vault, _phrase, dir) = create_vault("collections");
     let session = vault.unlock("correct horse battery staple").unwrap();
 
-    let a = session.create_collection("Learning", "book", "#111111", 1).unwrap();
-    let b = session.create_collection("Finance", "wallet", "#222222", 2).unwrap();
+    let a = session
+        .create_collection("Learning", "book", "#111111", 1)
+        .unwrap();
+    let b = session
+        .create_collection("Finance", "wallet", "#222222", 2)
+        .unwrap();
 
     let listed = session.list_collections().unwrap();
     assert_eq!(listed.len(), 2);
@@ -138,14 +156,21 @@ fn collections_crud_and_encrypted_metadata() {
 fn file_encryption_round_trip_ranges_and_recently_deleted() {
     let (vault, _phrase, dir) = create_vault("files");
     let session = vault.unlock("correct horse battery staple").unwrap();
-    let work = session.create_collection("Work", "briefcase", "#444444", 0).unwrap();
+    let work = session
+        .create_collection("Work", "briefcase", "#444444", 0)
+        .unwrap();
 
     let mut data = Vec::with_capacity(CHUNK_SIZE * 2 + 123);
     for i in 0..(CHUNK_SIZE * 2 + 123) {
         data.push((i % 253) as u8);
     }
     let file = session
-        .import_file(&work.id, "report.bin", Some("application/octet-stream"), &data)
+        .import_file(
+            &work.id,
+            "report.bin",
+            Some("application/octet-stream"),
+            &data,
+        )
         .unwrap();
     assert_eq!(file.size_bytes as usize, data.len());
     assert_eq!(file.chunk_count, 3);
@@ -156,7 +181,10 @@ fn file_encryption_round_trip_ranges_and_recently_deleted() {
     // Range across a chunk boundary.
     let start = (CHUNK_SIZE - 50) as u64;
     let range = session.read_file_range(&file.id, start, 200).unwrap();
-    assert_eq!(range.as_slice(), &data[start as usize..(start + 200) as usize]);
+    assert_eq!(
+        range.as_slice(),
+        &data[start as usize..(start + 200) as usize]
+    );
 
     session.verify_file(&file.id).unwrap();
     assert_eq!(session.list_files(&work.id, false).unwrap().len(), 1);
@@ -183,19 +211,30 @@ fn file_encryption_round_trip_ranges_and_recently_deleted() {
     session.delete_file(&file.id).unwrap();
     session.purge_file(&file.id).unwrap();
     assert!(!dir.join("blobs").join(&file.id).exists());
-    assert!(matches!(session.read_file(&file.id), Err(JidarError::NotFound(_))));
+    assert!(matches!(
+        session.read_file(&file.id),
+        Err(JidarError::NotFound(_))
+    ));
 }
 
 #[test]
 fn lock_zeroizes_and_invalidates_the_session() {
     let (vault, _phrase, _dir) = create_vault("lock");
     let mut session = vault.unlock("correct horse battery staple").unwrap();
-    session.create_collection("Personal", "home", "#555555", 0).unwrap();
+    session
+        .create_collection("Personal", "home", "#555555", 0)
+        .unwrap();
 
     session.lock();
     assert!(session.is_locked());
-    assert!(matches!(session.list_collections(), Err(JidarError::Locked)));
-    assert!(matches!(session.create_collection("X", "x", "#000000", 0), Err(JidarError::Locked)));
+    assert!(matches!(
+        session.list_collections(),
+        Err(JidarError::Locked)
+    ));
+    assert!(matches!(
+        session.create_collection("X", "x", "#000000", 0),
+        Err(JidarError::Locked)
+    ));
     assert!(matches!(session.read_file("nope"), Err(JidarError::Locked)));
 
     // A fresh unlock works; the vault is unaffected by locking.
@@ -222,14 +261,19 @@ fn header_tamper_fails_closed() {
 fn vault_not_found_is_reported() {
     let dir = temp_dir("missing");
     let vault = Vault::new(dir.join("nope"));
-    assert!(matches!(vault.unlock("x"), Err(JidarError::VaultNotFound(_))));
+    assert!(matches!(
+        vault.unlock("x"),
+        Err(JidarError::VaultNotFound(_))
+    ));
 }
 
 #[test]
 fn tags_attach_to_notes_and_filter_pairs() {
     let (vault, _phrase, _dir) = create_vault("tags");
     let session = vault.unlock("correct horse battery staple").unwrap();
-    let work = session.create_collection("Work", "briefcase", "#222222", 0).unwrap();
+    let work = session
+        .create_collection("Work", "briefcase", "#222222", 0)
+        .unwrap();
 
     let urgent = session.create_tag(&work.id, "urgent", "#C2453D").unwrap();
     let ideas = session.create_tag(&work.id, "ideas", "#3C8FA8").unwrap();
@@ -260,7 +304,9 @@ fn tags_attach_to_notes_and_filter_pairs() {
 fn secrets_lifecycle_and_reauth_reveal() {
     let (vault, _phrase, dir) = create_vault("secrets");
     let session = vault.unlock("correct horse battery staple").unwrap();
-    let work = session.create_collection("Work", "briefcase", "#222222", 0).unwrap();
+    let work = session
+        .create_collection("Work", "briefcase", "#222222", 0)
+        .unwrap();
 
     let s = session
         .create_secret(
@@ -289,7 +335,9 @@ fn secrets_lifecycle_and_reauth_reveal() {
         Err(JidarError::InvalidCredentials)
     ));
     assert_eq!(
-        session.reveal_secret(&s.id, "correct horse battery staple").unwrap(),
+        session
+            .reveal_secret(&s.id, "correct horse battery staple")
+            .unwrap(),
         "ghp_secretvalue"
     );
 
@@ -307,7 +355,12 @@ fn secrets_lifecycle_and_reauth_reveal() {
         )
         .unwrap();
     assert_eq!(updated.kind, "access_token");
-    assert_eq!(session.reveal_secret(&s.id, "correct horse battery staple").unwrap(), "ghp_newvalue");
+    assert_eq!(
+        session
+            .reveal_secret(&s.id, "correct horse battery staple")
+            .unwrap(),
+        "ghp_newvalue"
+    );
     assert!(matches!(
         session.create_secret(&work.id, None, "bogus_kind", "x", "", "", "", "", None),
         Err(JidarError::Crypto(_))
@@ -319,7 +372,9 @@ fn secrets_lifecycle_and_reauth_reveal() {
     assert!(triples.contains(&("secret".to_string(), s.id.clone(), tag.id.clone())));
     session.add_favourite(&work.id, "secret", &s.id).unwrap();
     let hits = session.search(&work.id, "GitHub").unwrap();
-    assert!(hits.iter().any(|h| h.item_type == "secret" && h.item_id == s.id));
+    assert!(hits
+        .iter()
+        .any(|h| h.item_type == "secret" && h.item_id == s.id));
 
     session.delete_secret(&s.id).unwrap();
     assert_eq!(session.list_secrets(&work.id, false).unwrap().len(), 0);
@@ -343,7 +398,9 @@ fn documents_attachments_search_and_expiry() {
     use jidar_core::DocumentField;
     let (vault, _phrase, dir) = create_vault("documents");
     let session = vault.unlock("correct horse battery staple").unwrap();
-    let personal = session.create_collection("Personal", "home", "#111111", 0).unwrap();
+    let personal = session
+        .create_collection("Personal", "home", "#111111", 0)
+        .unwrap();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -359,7 +416,10 @@ fn documents_attachments_search_and_expiry() {
             Some(1_600_000_000),
             Some(now + 20 * 86_400),
             "renew before travel",
-            &[DocumentField { label: "Country".into(), value: "India".into() }],
+            &[DocumentField {
+                label: "Country".into(),
+                value: "India".into(),
+            }],
         )
         .unwrap();
     assert_eq!(passport.category, "passport");
@@ -369,49 +429,202 @@ fn documents_attachments_search_and_expiry() {
     assert_eq!(listed[0].custom_fields[0].label, "Country");
 
     let scan = session
-        .import_file(&personal.id, "passport-scan.png", Some("image/png"), b"scanbytes")
+        .import_file(
+            &personal.id,
+            "passport-scan.png",
+            Some("image/png"),
+            b"scanbytes",
+        )
         .unwrap();
-    session.attach_document_file(&passport.id, &scan.id).unwrap();
+    session
+        .attach_document_file(&passport.id, &scan.id)
+        .unwrap();
     let listed = session.list_documents(&personal.id, false).unwrap();
     assert_eq!(listed[0].file_ids, vec![scan.id.clone()]);
-    session.detach_document_file(&passport.id, &scan.id).unwrap();
-    session.attach_document_file(&passport.id, &scan.id).unwrap();
+    session
+        .detach_document_file(&passport.id, &scan.id)
+        .unwrap();
+    session
+        .attach_document_file(&passport.id, &scan.id)
+        .unwrap();
 
     assert!(session
         .create_document(&personal.id, None, "bogus", "X", "", None, None, "", &[])
         .is_err());
 
     let updated = session
-        .update_document(&passport.id, None, "passport", "Passport (IN)", "P7654321", None, Some(now + 10 * 86_400), "n", &[])
+        .update_document(
+            &passport.id,
+            None,
+            "passport",
+            "Passport (IN)",
+            "P7654321",
+            None,
+            Some(now + 10 * 86_400),
+            "n",
+            &[],
+        )
         .unwrap();
     assert_eq!(updated.number, "P7654321");
     assert!(updated.custom_fields.is_empty());
 
     let hits = session.search(&personal.id, "Passport").unwrap();
-    assert!(hits.iter().any(|h| h.item_type == "document" && h.item_id == passport.id));
+    assert!(hits
+        .iter()
+        .any(|h| h.item_type == "document" && h.item_id == passport.id));
 
     session
-        .create_secret(&personal.id, None, "api_key", "Old API key", "", "v", "", "", Some(now + 5 * 86_400))
+        .create_secret(
+            &personal.id,
+            None,
+            "api_key",
+            "Old API key",
+            "",
+            "v",
+            "",
+            "",
+            Some(now + 5 * 86_400),
+        )
         .unwrap();
     session
-        .create_secret(&personal.id, None, "password", "No expiry", "", "v", "", "", None)
+        .create_secret(
+            &personal.id,
+            None,
+            "password",
+            "No expiry",
+            "",
+            "v",
+            "",
+            "",
+            None,
+        )
         .unwrap();
     let items = session.expiring_items(&personal.id, 30).unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].item_type, "secret");
-    assert!(items.iter().any(|i| i.item_type == "document" && i.days_left >= 9 && i.days_left <= 11));
+    assert!(items
+        .iter()
+        .any(|i| i.item_type == "document" && i.days_left >= 9 && i.days_left <= 11));
 
     session.delete_document(&passport.id).unwrap();
-    assert_eq!(session.list_documents(&personal.id, false).unwrap().len(), 0);
+    assert_eq!(
+        session.list_documents(&personal.id, false).unwrap().len(),
+        0
+    );
     session.restore_document(&passport.id).unwrap();
-    assert_eq!(session.list_documents(&personal.id, false).unwrap().len(), 1);
+    assert_eq!(
+        session.list_documents(&personal.id, false).unwrap().len(),
+        1
+    );
     session.delete_document(&passport.id).unwrap();
     session.purge_document(&passport.id).unwrap();
-    assert!(session.list_documents(&personal.id, true).unwrap().is_empty());
+    assert!(session
+        .list_documents(&personal.id, true)
+        .unwrap()
+        .is_empty());
 
     drop(session);
     let db_bytes = fs::read(dir.join("vault.db")).unwrap();
     for needle in [b"P7654321".as_slice(), b"Passport".as_slice()] {
+        assert!(!db_bytes.windows(needle.len()).any(|w| w == needle));
+    }
+}
+
+#[test]
+fn links_are_encrypted_deduplicated_and_searchable() {
+    let (vault, _phrase, dir) = create_vault("links");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let personal = session
+        .create_collection("Personal", "lock", "#336699", 0)
+        .unwrap();
+
+    // Offline save never touches the network and lands in pending status.
+    let link = session
+        .add_link(
+            &personal.id,
+            None,
+            "https://youtu.be/dQw4w9WgXcQ?si=track&t=42",
+            "watch later",
+        )
+        .unwrap();
+    assert_eq!(link.kind, "youtube_video");
+    assert_eq!(link.url, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    assert_eq!(link.status, "pending");
+    assert!(!link.has_thumbnail);
+    assert_eq!(link.notes, "watch later");
+
+    // Same video in another URL form is rejected as a duplicate.
+    let dup = session.add_link(
+        &personal.id,
+        None,
+        "https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=PL9",
+        "",
+    );
+    assert!(matches!(dup, Err(JidarError::Duplicate(_))));
+
+    // A page link normalises tracking parameters away.
+    let page = session
+        .add_link(
+            &personal.id,
+            None,
+            "HTTPS://Example.com/docs/?utm_source=x&b=2&a=1#top",
+            "",
+        )
+        .unwrap();
+    assert_eq!(page.kind, "web_page");
+    assert_eq!(page.url, "https://example.com/docs?a=1&b=2");
+    assert!(session
+        .add_link(&personal.id, None, "ftp://example.com/x", "")
+        .is_err());
+
+    // User edits, tags, favourites and search.
+    let updated = session
+        .update_link(&page.id, None, "Example Docs", "Read this guide")
+        .unwrap();
+    assert_eq!(updated.title, "Example Docs");
+    let tag = session
+        .create_tag(&personal.id, "reading", "#336699")
+        .unwrap();
+    session.add_item_tag("link", &page.id, &tag.id).unwrap();
+    assert_eq!(session.list_item_tags(&personal.id).unwrap().len(), 1);
+    session
+        .add_favourite(&personal.id, "link", &page.id)
+        .unwrap();
+    let hits = session.search(&personal.id, "Example Docs").unwrap();
+    assert!(hits
+        .iter()
+        .any(|h| h.item_type == "link" && h.item_id == page.id));
+
+    // Settings round-trip.
+    assert_eq!(
+        session.get_setting("fetch_link_metadata", "true").unwrap(),
+        "true"
+    );
+    session.set_setting("fetch_link_metadata", "false").unwrap();
+    assert_eq!(
+        session.get_setting("fetch_link_metadata", "true").unwrap(),
+        "false"
+    );
+
+    // Soft delete, re-add allowed while deleted, restore and purge.
+    session.delete_link(&link.id).unwrap();
+    assert_eq!(session.list_links(&personal.id, false).unwrap().len(), 1);
+    let re_added = session
+        .add_link(&personal.id, None, "https://youtu.be/dQw4w9WgXcQ", "")
+        .unwrap();
+    assert_eq!(re_added.kind, "youtube_video");
+    session.restore_link(&link.id).unwrap();
+    session.purge_link(&link.id).unwrap();
+    session.purge_link(&page.id).unwrap();
+    assert!(session.list_links(&personal.id, true).unwrap().len() == 1);
+
+    drop(session);
+    let db_bytes = fs::read(dir.join("vault.db")).unwrap();
+    for needle in [
+        b"Example Docs".as_slice(),
+        b"youtu.be".as_slice(),
+        b"example.com".as_slice(),
+    ] {
         assert!(!db_bytes.windows(needle.len()).any(|w| w == needle));
     }
 }

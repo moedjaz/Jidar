@@ -869,4 +869,228 @@ class FakeVaultBackend implements VaultBackend {
     items.sort((a, b) => a.expiry.compareTo(b.expiry));
     return items;
   }
+
+  static final Map<String, List<VaultLink>> _links = {};
+  static final Map<String, String> _settings = {};
+  static int _linkSeq = 1;
+
+  String _linkId() => 'link${_linkSeq++}';
+
+  (String, String) _normaliseLink(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) throw StateError('Invalid URL');
+    final candidate = trimmed.contains('://') ? trimmed : 'https://$trimmed';
+    var uri = Uri.tryParse(candidate);
+    if (uri == null || uri.host.isEmpty) throw StateError('Invalid URL');
+    if (uri.scheme != 'http' && uri.scheme != 'https') {
+      throw StateError('Only http and https links are allowed');
+    }
+    final host = uri.host.toLowerCase();
+    bool isYt(String h) =>
+        h == 'youtube.com' || h == 'www.youtube.com' || h == 'm.youtube.com' || h == 'music.youtube.com' || h == 'youtu.be';
+    String? videoId;
+    if (host == 'youtu.be') {
+      final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segs.isNotEmpty && segs.first.length == 11) videoId = segs.first;
+    } else if (host.endsWith('youtube.com')) {
+      final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segs.length >= 2 && ['shorts', 'embed', 'live'].contains(segs.first) && segs[1].length == 11) {
+        videoId = segs[1];
+      }
+    }
+    if (videoId != null) {
+      return ('youtube_video', 'https://www.youtube.com/watch?v=$videoId');
+    }
+    if (isYt(host)) {
+      if (uri.path == '/watch' && uri.queryParameters['v'] != null) {
+        final v = uri.queryParameters['v']!;
+        final t = uri.queryParameters['t'] ?? uri.queryParameters['start'];
+        return ('youtube_video', 'https://www.youtube.com/watch?v=$v${t == null || t.isEmpty ? '' : '&t=$t'}');
+      }
+      if (uri.path == '/playlist' && uri.queryParameters['list'] != null) {
+        return ('youtube_playlist', 'https://www.youtube.com/playlist?list=${uri.queryParameters['list']}');
+      }
+      final path = uri.path;
+      if (path.startsWith('/@') || path.startsWith('/channel/') || path.startsWith('/c/') || path.startsWith('/user/')) {
+        return ('youtube_channel', 'https://www.youtube.com${path.replaceAll(RegExp(r'/+$'), '')}/');
+      }
+      uri = uri.replace(scheme: 'https', host: 'www.youtube.com');
+    }
+    final params = Map<String, String>.from(uri.queryParameters)
+      ..removeWhere((k, _) => k.toLowerCase().startsWith('utm_') || const ['fbclid', 'gclid', 'mc_cid', 'mc_eid', 'igshid', 'ref', 'ref_src'].contains(k.toLowerCase()));
+    final keys = params.keys.toList()..sort();
+    var path = uri.path.replaceAll(RegExp(r'/+$'), '');
+    if (path.isEmpty) path = '/';
+    final query = keys.isEmpty ? '' : '?${keys.map((k) => '$k=${Uri.encodeQueryComponent(params[k]!)}').join('&')}';
+    return ('web_page', 'https://$host$path$query');
+  }
+
+  @override
+  Future<List<VaultLink>> listLinks(int handle, String collectionId, {bool includeDeleted = false}) async {
+    final vault = _vault(handle);
+    return (_links[vault] ?? [])
+        .where((l) => l.collectionId == collectionId && (includeDeleted || !l.isDeleted))
+        .toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  }
+
+  @override
+  Future<VaultLink> addLink(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String url,
+    required String notes,
+  }) async {
+    final vault = _vault(handle);
+    final (kind, normalised) = _normaliseLink(url);
+    final list = _links.putIfAbsent(vault, () => []);
+    if (list.any((l) => l.collectionId == collectionId && !l.isDeleted && l.url == normalised)) {
+      throw StateError('This link is already saved');
+    }
+    final now = _now();
+    final link = VaultLink(
+      id: _linkId(),
+      collectionId: collectionId,
+      folderId: folderId,
+      kind: kind,
+      url: normalised,
+      title: '',
+      description: '',
+      site: '',
+      durationSecs: 0,
+      publishedAt: '',
+      playlist: const [],
+      notes: notes,
+      status: 'pending',
+      hasThumbnail: false,
+      deletedAt: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    list.add(link);
+    return link;
+  }
+
+  @override
+  Future<VaultLink> updateLink(
+    int handle,
+    String linkId, {
+    required String folderId,
+    required String title,
+    required String notes,
+  }) async {
+    final vault = _vault(handle);
+    final list = _links[vault]!;
+    final i = list.indexWhere((l) => l.id == linkId);
+    if (i < 0) throw StateError('Link not found');
+    final l = list[i];
+    final updated = VaultLink(
+      id: l.id,
+      collectionId: l.collectionId,
+      folderId: folderId,
+      kind: l.kind,
+      url: l.url,
+      title: title,
+      description: l.description,
+      site: l.site,
+      durationSecs: l.durationSecs,
+      publishedAt: l.publishedAt,
+      playlist: l.playlist,
+      notes: notes,
+      status: l.status,
+      hasThumbnail: l.hasThumbnail,
+      deletedAt: l.deletedAt,
+      createdAt: l.createdAt,
+      updatedAt: _now(),
+    );
+    list[i] = updated;
+    return updated;
+  }
+
+  @override
+  Future<VaultLink> enrichLink(int handle, String linkId) async {
+    final vault = _vault(handle);
+    final list = _links[vault]!;
+    final i = list.indexWhere((l) => l.id == linkId);
+    if (i < 0) throw StateError('Link not found');
+    final l = list[i];
+    final host = Uri.parse(l.url).host;
+    final updated = VaultLink(
+      id: l.id,
+      collectionId: l.collectionId,
+      folderId: l.folderId,
+      kind: l.kind,
+      url: l.url,
+      title: l.title.isEmpty ? (l.kind.startsWith('youtube') ? 'YouTube ${linkKindLabel(l.kind).toLowerCase()}' : host) : l.title,
+      description: l.description,
+      site: l.site.isEmpty ? (l.kind.startsWith('youtube') ? 'YouTube' : host) : l.site,
+      durationSecs: l.durationSecs,
+      publishedAt: l.publishedAt,
+      playlist: l.playlist,
+      notes: l.notes,
+      status: 'enriched',
+      hasThumbnail: false,
+      deletedAt: l.deletedAt,
+      createdAt: l.createdAt,
+      updatedAt: _now(),
+    );
+    list[i] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteLink(int handle, String linkId) async {
+    final list = _links[_vault(handle)]!;
+    final i = list.indexWhere((l) => l.id == linkId);
+    if (i < 0) throw StateError('Link not found');
+    list[i] = _copyLink(list[i], deletedAt: _now());
+  }
+
+  @override
+  Future<void> restoreLink(int handle, String linkId) async {
+    final list = _links[_vault(handle)]!;
+    final i = list.indexWhere((l) => l.id == linkId);
+    if (i < 0) throw StateError('Link not found');
+    list[i] = _copyLink(list[i], deletedAt: 0);
+  }
+
+  @override
+  Future<void> purgeLink(int handle, String linkId) async {
+    _links[_vault(handle)]?.removeWhere((l) => l.id == linkId);
+  }
+
+  VaultLink _copyLink(VaultLink l, {int? deletedAt}) => VaultLink(
+        id: l.id,
+        collectionId: l.collectionId,
+        folderId: l.folderId,
+        kind: l.kind,
+        url: l.url,
+        title: l.title,
+        description: l.description,
+        site: l.site,
+        durationSecs: l.durationSecs,
+        publishedAt: l.publishedAt,
+        playlist: l.playlist,
+        notes: l.notes,
+        status: l.status,
+        hasThumbnail: l.hasThumbnail,
+        deletedAt: deletedAt ?? l.deletedAt,
+        createdAt: l.createdAt,
+        updatedAt: _now(),
+      );
+
+  @override
+  Future<Uint8List> linkThumbnail(int handle, String linkId) async {
+    throw StateError('No thumbnail stored');
+  }
+
+  @override
+  Future<String> getSetting(int handle, String key, String defaultValue) async =>
+      _settings[key] ?? defaultValue;
+
+  @override
+  Future<void> setSetting(int handle, String key, String value) async {
+    _settings[key] = value;
+  }
 }
