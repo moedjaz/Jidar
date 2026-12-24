@@ -254,9 +254,10 @@ mod tests {
     fn truncated_blob_fails_closed() {
         let store = temp_store("truncate");
         let key = random_key();
-        let data = vec![3u8; CHUNK_SIZE * 2];
+        let data = vec![3u8; CHUNK_SIZE * 2 + 1];
         let id = crate::crypto::random_hex(8);
         let meta = store.write(&key, &id, &data).unwrap();
+        assert_eq!(meta.chunk_count, 3);
 
         // Drop the last chunk: decryption fails.
         fs::remove_file(store.chunk_path(&id, 2)).unwrap();
