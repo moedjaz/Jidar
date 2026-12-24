@@ -1,27 +1,31 @@
-//! Jidar core: cryptography, vault storage and file encryption.
+//! Jidar core: cryptography, vault storage and encrypted file storage.
 //!
-//! Phase 2 scaffold. Crypto, storage and bridge modules land in the implementation
-//! steps that follow; see `specs/architecture.md`.
+//! Pure Rust, no network, no telemetry, no UI. See `specs/architecture.md` for the
+//! approved design this crate implements.
 
-pub const FORMAT_VERSION: u16 = 1;
+pub mod blob;
+pub mod collections;
+pub mod crypto;
+pub mod db;
+pub mod error;
+pub mod files;
+pub mod header;
+pub mod keys;
+pub mod recovery;
+pub mod vault;
 
-#[derive(Debug, thiserror::Error)]
-pub enum JidarError {
-    #[error("vault is locked")]
-    Locked,
-    #[error("invalid credentials")]
-    InvalidCredentials,
-    #[error("storage error: {0}")]
-    Storage(String),
-    #[error("crypto error: {0}")]
-    Crypto(String),
-}
+pub use blob::{BlobMeta, BlobStore, CHUNK_SIZE};
+pub use collections::Collection;
+pub use crypto::{calibrate_kdf, KdfParams};
+pub use error::{JidarError, Result};
+pub use files::FileRecord;
+pub use header::VAULT_FORMAT_VERSION;
+pub use recovery::RecoveryPhrase;
+pub use vault::{Session, Vault};
 
-pub type Result<T> = std::result::Result<T, JidarError>;
-
-/// Returns the vault format version this build reads and writes.
+/// Vault format version this build reads and writes.
 pub fn format_version() -> u16 {
-    FORMAT_VERSION
+    VAULT_FORMAT_VERSION
 }
 
 #[cfg(test)]
