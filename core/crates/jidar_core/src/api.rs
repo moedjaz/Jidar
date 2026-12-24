@@ -1074,3 +1074,120 @@ pub fn get_setting(handle: u64, key: String, default_value: String) -> Result<St
 pub fn set_setting(handle: u64, key: String, value: String) -> Result<(), String> {
     with_session(handle, |s| s.set_setting(&key, &value))
 }
+
+#[derive(Clone, Debug)]
+pub struct BridgeGlobalHit {
+    pub item_type: String,
+    pub item_id: String,
+    pub title: String,
+    pub collection_id: String,
+    pub collection_name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeSmartFolder {
+    pub id: String,
+    pub collection_id: String,
+    pub name: String,
+    pub query: String,
+    pub types: Vec<String>,
+    pub tag_ids: Vec<String>,
+    pub days: i64,
+    pub favourites_only: bool,
+    pub created_at: i64,
+}
+
+fn to_bridge_global(h: crate::search::GlobalSearchHit) -> BridgeGlobalHit {
+    BridgeGlobalHit {
+        item_type: h.item_type,
+        item_id: h.item_id,
+        title: h.title,
+        collection_id: h.collection_id,
+        collection_name: h.collection_name,
+        created_at: h.created_at,
+        updated_at: h.updated_at,
+    }
+}
+
+fn to_bridge_smart(f: crate::smart_folders::SmartFolder) -> BridgeSmartFolder {
+    BridgeSmartFolder {
+        id: f.id,
+        collection_id: f.collection_id,
+        name: f.name,
+        query: f.query,
+        types: f.types,
+        tag_ids: f.tag_ids,
+        days: f.days,
+        favourites_only: f.favourites_only,
+        created_at: f.created_at,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn search_global(
+    handle: u64,
+    query: String,
+    item_types: Vec<String>,
+    collection_ids: Vec<String>,
+    tag_ids: Vec<String>,
+    updated_after: i64,
+    updated_before: i64,
+    favourites_only: bool,
+) -> Result<Vec<BridgeGlobalHit>, String> {
+    let filters = crate::search::SearchFilters {
+        item_types,
+        collection_ids,
+        tag_ids,
+        updated_after: if updated_after > 0 { Some(updated_after) } else { None },
+        updated_before: if updated_before > 0 { Some(updated_before) } else { None },
+        favourites_only,
+    };
+    with_session(handle, |s| s.search_global(&query, &filters))
+        .map(|hits| hits.into_iter().map(to_bridge_global).collect())
+}
+
+pub fn recent_items(handle: u64, limit: i64) -> Result<Vec<BridgeGlobalHit>, String> {
+    with_session(handle, |s| s.recent_items(limit.max(0) as usize))
+        .map(|hits| hits.into_iter().map(to_bridge_global).collect())
+}
+
+pub fn list_smart_folders(handle: u64, collection_id: String) -> Result<Vec<BridgeSmartFolder>, String> {
+    with_session(handle, |s| s.list_smart_folders(&collection_id))
+        .map(|list| list.into_iter().map(to_bridge_smart).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_smart_folder(
+    handle: u64,
+    collection_id: String,
+    name: String,
+    query: String,
+    types: Vec<String>,
+    tag_ids: Vec<String>,
+    days: i64,
+    favourites_only: bool,
+) -> Result<BridgeSmartFolder, String> {
+    with_session(handle, |s| {
+        s.create_smart_folder(
+            &collection_id,
+            &name,
+            &query,
+            &types,
+            &tag_ids,
+            days,
+            favourites_only,
+        )
+    })
+    .map(to_bridge_smart)
+}
+
+pub fn delete_smart_folder(handle: u64, smart_folder_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_smart_folder(&smart_folder_id))
+}
+
+pub fn run_smart_folder(handle: u64, smart_folder_id: String) -> Result<Vec<BridgeGlobalHit>, String> {
+    with_session(handle, |s| s.run_smart_folder(&smart_folder_id))
+        .map(|hits| hits.into_iter().map(to_bridge_global).collect())
+}

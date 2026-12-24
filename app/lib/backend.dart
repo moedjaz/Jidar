@@ -5,7 +5,7 @@ import 'models.dart';
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
 abstract class VaultBackend
-    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend {
+    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -159,6 +159,33 @@ abstract class VaultDocumentBackend {
   Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays);
 }
 
+/// Cross-collection search, smart folders and recently added items.
+abstract class VaultDiscoveryBackend {
+  Future<List<GlobalSearchHit>> searchGlobal(
+    int handle, {
+    required String query,
+    List<String> itemTypes = const [],
+    List<String> collectionIds = const [],
+    List<String> tagIds = const [],
+    int updatedAfter = 0,
+    int updatedBefore = 0,
+    bool favouritesOnly = false,
+  });
+  Future<List<GlobalSearchHit>> recentItems(int handle, int limit);
+  Future<List<SmartFolder>> listSmartFolders(int handle, String collectionId);
+  Future<SmartFolder> createSmartFolder(
+    int handle,
+    String collectionId, {
+    required String name,
+    required String query,
+    required List<String> types,
+    required List<String> tagIds,
+    required int days,
+    required bool favouritesOnly,
+  });
+  Future<void> deleteSmartFolder(int handle, String smartFolderId);
+  Future<List<GlobalSearchHit>> runSmartFolder(int handle, String smartFolderId);
+}
 /// Link vault operations. Adding a link never touches the network; only
 /// `enrichLink` fetches public metadata for it.
 abstract class VaultLinkBackend {

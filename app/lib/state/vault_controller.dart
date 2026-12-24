@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../backend.dart';
 import '../models.dart';
 
-enum VaultSection { files, notes, documents, secrets, links, expiring, favourites, deleted, search, settings }
+enum VaultSection { files, notes, documents, secrets, links, expiring, favourites, smart, recent, deleted, search, settings }
 
 enum ItemViewMode { list, grid }
 
@@ -51,6 +51,17 @@ class VaultController extends ChangeNotifier {
   List<VaultLink> _deletedLinks = [];
   bool _fetchLinkMetadata = true;
   final Map<String, Uint8List?> _linkThumbnails = {};
+  List<GlobalSearchHit> _globalHits = [];
+  List<GlobalSearchHit> _recentItems = [];
+  List<SmartFolder> _smartFolders = [];
+  List<GlobalSearchHit> _smartHits = [];
+  String? _activeSmartFolderId;
+  String _globalQuery = '';
+  final Set<String> _globalTypes = {};
+  final Set<String> _globalTagIds = {};
+  String _globalCollection = '';
+  int _globalDays = 0;
+  bool _globalFavouritesOnly = false;
   List<SearchResult> _searchHits = [];
   StorageUsage? _usage;
 
@@ -91,6 +102,17 @@ class VaultController extends ChangeNotifier {
   List<VaultLink> get links => _links;
   List<VaultLink> get deletedLinks => _deletedLinks;
   bool get fetchLinkMetadata => _fetchLinkMetadata;
+  List<GlobalSearchHit> get globalHits => _globalHits;
+  List<GlobalSearchHit> get recentItems => _recentItems;
+  List<SmartFolder> get smartFolders => _smartFolders;
+  List<GlobalSearchHit> get smartHits => _smartHits;
+  String? get activeSmartFolderId => _activeSmartFolderId;
+  String get globalQuery => _globalQuery;
+  Set<String> get globalTypes => _globalTypes;
+  Set<String> get globalTagIds => _globalTagIds;
+  String get globalCollection => _globalCollection;
+  int get globalDays => _globalDays;
+  bool get globalFavouritesOnly => _globalFavouritesOnly;
 
   Set<String> tagsForItem(String itemType, String itemId) => _itemTags
       .where((t) => t.itemType == itemType && t.itemId == itemId)
@@ -203,6 +225,17 @@ class VaultController extends ChangeNotifier {
     _links = [];
     _deletedLinks = [];
     _linkThumbnails.clear();
+    _globalHits = [];
+    _recentItems = [];
+    _smartFolders = [];
+    _smartHits = [];
+    _activeSmartFolderId = null;
+    _globalQuery = '';
+    _globalTypes.clear();
+    _globalTagIds.clear();
+    _globalCollection = '';
+    _globalDays = 0;
+    _globalFavouritesOnly = false;
     _folders = [];
     _favourites = [];
     _searchHits = [];
@@ -280,6 +313,8 @@ class VaultController extends ChangeNotifier {
     _deletedLinks = await backend.listLinks(handle, collection.id, includeDeleted: true)
         .then((all) => all.where((l) => l.isDeleted).toList());
     _fetchLinkMetadata = (await backend.getSetting(handle, 'fetch_link_metadata', 'true')) != 'false';
+    _smartFolders = await backend.listSmartFolders(handle, collection.id);
+    _recentItems = await backend.recentItems(handle, 40);
     _tags = await backend.listTags(handle, collection.id);
     _noteTags = await backend.listNoteTags(handle, collection.id);
     _usage = await backend.storageUsage(handle, collection.id);
@@ -683,6 +718,143 @@ class VaultController extends ChangeNotifier {
     if (handle == null) return;
     _fetchLinkMetadata = enabled;
     await backend.setSetting(handle, 'fetch_link_metadata', enabled ? 'true' : 'false');
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------------- discovery
+
+  Future<List<GlobalSearchHit>> quickSearch(String query) async {
+    final handle = _handle;
+    if (handle == null || query.trim().isEmpty) return [];
+    return backend.searchGlobal(handle, query: query.trim());
+  }
+
+  Future<void> _runGlobalSearch() async {
+    final handle = _handle;
+    if (handle == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    _globalHits = await backend.searchGlobal(
+      handle,
+      query: _globalQuery,
+      itemTypes: _globalTypes.toList(),
+      collectionIds: _globalCollection.isEmpty ? const [] : [_globalCollection],
+      tagIds: _globalTagIds.toList(),
+      updatedAfter: _globalDays > 0 ? now - _globalDays * 86400 : 0,
+      favouritesOnly: _globalFavouritesOnly,
+    );
+    notifyListeners();
+  }
+
+  Future<void> updateGlobalSearch({
+    String? query,
+    Set<String>? types,
+    Set<String>? tagIds,
+    String? collectionId,
+    int? days,
+    bool? favouritesOnly,
+  }) async {
+    if (query != null) _globalQuery = query;
+    if (types != null) {
+      _globalTypes
+        ..clear()
+        ..addAll(types);
+    }
+    if (tagIds != null) {
+      _globalTagIds
+        ..clear()
+        ..addAll(tagIds);
+    }
+    if (collectionId != null) _globalCollection = collectionId;
+    if (days != null) _globalDays = days;
+    if (favouritesOnly != null) _globalFavouritesOnly = favouritesOnly;
+    await _runGlobalSearch();
+  }
+
+  Future<void> toggleGlobalType(String type) {
+    final next = {..._globalTypes};
+    if (!next.remove(type)) next.add(type);
+    return updateGlobalSearch(types: next);
+  }
+
+  Future<void> toggleGlobalTag(String tagId) {
+    final next = {..._globalTagIds};
+    if (!next.remove(tagId)) next.add(tagId);
+    return updateGlobalSearch(tagIds: next);
+  }
+
+  Future<void> clearGlobalFilters() =>
+      updateGlobalSearch(types: {}, tagIds: {}, collectionId: '', days: 0, favouritesOnly: false);
+
+  Future<void> loadRecent() async {
+    final handle = _handle;
+    if (handle == null) return;
+    _recentItems = await backend.recentItems(handle, 40);
+    notifyListeners();
+  }
+
+  Future<String?> saveSmartFolder(String name) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return null;
+    try {
+      await backend.createSmartFolder(
+        handle,
+        collection.id,
+        name: name,
+        query: _globalQuery,
+        types: _globalTypes.toList(),
+        tagIds: _globalTagIds.toList(),
+        days: _globalDays,
+        favouritesOnly: _globalFavouritesOnly,
+      );
+      _smartFolders = await backend.listSmartFolders(handle, collection.id);
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    }
+  }
+
+  Future<void> deleteSmartFolder(String id) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return;
+    await backend.deleteSmartFolder(handle, id);
+    if (_activeSmartFolderId == id) {
+      _activeSmartFolderId = null;
+      _smartHits = [];
+    }
+    _smartFolders = await backend.listSmartFolders(handle, collection.id);
+    notifyListeners();
+  }
+
+  Future<void> openSmartFolder(String id) async {
+    final handle = _handle;
+    if (handle == null) return;
+    _activeSmartFolderId = id;
+    try {
+      _smartHits = await backend.runSmartFolder(handle, id);
+    } catch (_) {
+      _smartHits = [];
+    }
+    notifyListeners();
+  }
+
+  /// Switches to the hit's collection and section so the shell can open it.
+  Future<void> focusHit(GlobalSearchHit hit) async {
+    final target = _collections.where((c) => c.id == hit.collectionId).firstOrNull;
+    if (target != null && target.id != _current?.id) {
+      _current = target;
+      await _loadCurrent();
+    }
+    _section = switch (hit.itemType) {
+      'note' => VaultSection.notes,
+      'file' => VaultSection.files,
+      'document' => VaultSection.documents,
+      'secret' => VaultSection.secrets,
+      'link' => VaultSection.links,
+      _ => _section,
+    };
     notifyListeners();
   }
 

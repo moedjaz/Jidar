@@ -295,5 +295,121 @@ void main() {
     expect(find.byType(GridView), findsOneWidget);
     expect(find.text('YouTube video'), findsOneWidget);
   });
+
+  testWidgets('global search spans collections, saves smart folders and lists recent items', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    Future<void> makeCollection(String name, String noteTitle) async {
+      await tester.tap(find.byKey(const Key('new-collection-button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('collection-name-field')), name);
+      await tester.tap(find.byKey(const Key('collection-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('section-notes')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('new-note-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Untitled note').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('note-title')), noteTitle);
+      await tester.pumpAndSettle(const Duration(milliseconds: 900));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    }
+
+    await makeCollection('Work', 'Annual budget');
+    await makeCollection('Personal', 'Holiday budget');
+    expect(find.text('Holiday budget'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('section-search')));
+    await tester.tap(find.byKey(const Key('section-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-field')), 'budget');
+    await tester.pumpAndSettle();
+    expect(find.text('Annual budget'), findsOneWidget);
+    expect(find.text('Holiday budget'), findsOneWidget);
+    expect(find.text('Note · Work'), findsOneWidget);
+    expect(find.text('Note · Personal'), findsOneWidget);
+
+    // Type filter narrows to nothing for files.
+    await tester.tap(find.byKey(const Key('search-type-file')));
+    await tester.pumpAndSettle();
+    expect(find.text('Annual budget'), findsNothing);
+    await tester.tap(find.byKey(const Key('search-clear-filters')));
+    await tester.pumpAndSettle();
+    expect(find.text('Annual budget'), findsOneWidget);
+
+    // Save the current search as a smart folder and run it.
+    await tester.tap(find.byKey(const Key('save-search-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Budget notes');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('section-smart')));
+    await tester.tap(find.byKey(const Key('section-smart')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('smart-folder-Budget notes')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('run-smart-folder-Budget notes')));
+    await tester.pumpAndSettle();
+    expect(find.text('Holiday budget'), findsOneWidget);
+
+    // Recently added lists items from both collections.
+    await tester.ensureVisible(find.byKey(const Key('section-recent')));
+    await tester.tap(find.byKey(const Key('section-recent')));
+    await tester.pumpAndSettle();
+    expect(find.text('Annual budget'), findsOneWidget);
+    expect(find.text('Holiday budget'), findsOneWidget);
+
+    // Quick open finds a hit as you type.
+    await tester.ensureVisible(find.byKey(const Key('section-search')));
+    await tester.tap(find.byKey(const Key('section-search')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('quick-open-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quick-open-field')), 'Holiday');
+    await tester.pumpAndSettle();
+    expect(find.text('Holiday budget'), findsWidgets);
+  });
+
+  testWidgets('note editor formats markdown and previews it', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Notes');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('section-notes')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('new-note-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Untitled note'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('note-body')), 'Shopping list');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('note-format-bold')));
+    await tester.pumpAndSettle();
+    final body = tester.widget<TextField>(find.byKey(const Key('note-body'))).controller!.text;
+    expect(body, contains('**'));
+
+    await tester.tap(find.byKey(const Key('note-preview-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('note-body')), findsNothing);
+    expect(find.textContaining('Shopping list'), findsWidgets);
+  });
 }
 

@@ -57,6 +57,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeFolder dco_decode_bridge_folder(dynamic raw);
 
   @protected
+  BridgeGlobalHit dco_decode_bridge_global_hit(dynamic raw);
+
+  @protected
   BridgeItemTag dco_decode_bridge_item_tag(dynamic raw);
 
   @protected
@@ -76,6 +79,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeSecret dco_decode_bridge_secret(dynamic raw);
+
+  @protected
+  BridgeSmartFolder dco_decode_bridge_smart_folder(dynamic raw);
 
   @protected
   BridgeStorageUsage dco_decode_bridge_storage_usage(dynamic raw);
@@ -111,6 +117,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BridgeFolder> dco_decode_list_bridge_folder(dynamic raw);
 
   @protected
+  List<BridgeGlobalHit> dco_decode_list_bridge_global_hit(dynamic raw);
+
+  @protected
   List<BridgeItemTag> dco_decode_list_bridge_item_tag(dynamic raw);
 
   @protected
@@ -130,6 +139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BridgeSecret> dco_decode_list_bridge_secret(dynamic raw);
+
+  @protected
+  List<BridgeSmartFolder> dco_decode_list_bridge_smart_folder(dynamic raw);
 
   @protected
   List<BridgeTag> dco_decode_list_bridge_tag(dynamic raw);
@@ -189,6 +201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeFolder sse_decode_bridge_folder(SseDeserializer deserializer);
 
   @protected
+  BridgeGlobalHit sse_decode_bridge_global_hit(SseDeserializer deserializer);
+
+  @protected
   BridgeItemTag sse_decode_bridge_item_tag(SseDeserializer deserializer);
 
   @protected
@@ -210,6 +225,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeSecret sse_decode_bridge_secret(SseDeserializer deserializer);
+
+  @protected
+  BridgeSmartFolder sse_decode_bridge_smart_folder(
+    SseDeserializer deserializer,
+  );
 
   @protected
   BridgeStorageUsage sse_decode_bridge_storage_usage(
@@ -259,6 +279,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<BridgeGlobalHit> sse_decode_list_bridge_global_hit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<BridgeItemTag> sse_decode_list_bridge_item_tag(
     SseDeserializer deserializer,
   );
@@ -286,6 +311,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BridgeSecret> sse_decode_list_bridge_secret(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BridgeSmartFolder> sse_decode_list_bridge_smart_folder(
     SseDeserializer deserializer,
   );
 
@@ -365,6 +395,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bridge_folder(BridgeFolder self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bridge_global_hit(
+    BridgeGlobalHit self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bridge_item_tag(BridgeItemTag self, SseSerializer serializer);
 
   @protected
@@ -390,6 +426,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bridge_secret(BridgeSecret self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bridge_smart_folder(
+    BridgeSmartFolder self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bridge_storage_usage(
@@ -449,6 +491,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_bridge_global_hit(
+    List<BridgeGlobalHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_bridge_item_tag(
     List<BridgeItemTag> self,
     SseSerializer serializer,
@@ -487,6 +535,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_bridge_secret(
     List<BridgeSecret> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bridge_smart_folder(
+    List<BridgeSmartFolder> self,
     SseSerializer serializer,
   );
 

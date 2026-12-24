@@ -204,4 +204,246 @@ impl Session {
         }
         Ok(out)
     }
+
+    fn collection_names(&self) -> Result<std::collections::HashMap<String, String>> {
+        let meta_key = self.master()?.meta_key();
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT id, name FROM collections")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (id, name_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
+            let name = open_text(&meta_key, &meta_aad(self.vault_id(), "collections", "name", &id), &name_blob)?;
+            out.insert(id, name);
+        }
+        Ok(out)
+    }
+
+    fn load_tag_index(&self) -> Result<std::collections::HashMap<(String, String), Vec<String>>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT item_type, item_id, tag_id FROM item_tags")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let mut out: std::collections::HashMap<(String, String), Vec<String>> = std::collections::HashMap::new();
+        for row in rows {
+            let (item_type, item_id, tag_id) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
+            out.entry((item_type, item_id)).or_default().push(tag_id);
+        }
+        Ok(out)
+    }
+
+    fn load_favourite_index(&self) -> Result<std::collections::HashSet<(String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT item_type, item_id FROM favourites")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let mut out = std::collections::HashSet::new();
+        for row in rows {
+            out.insert(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_global(
+        &self,
+        item_type: &str,
+        table: &str,
+        title_col: &str,
+        fts: &str,
+        match_expr: &str,
+        order_col: &str,
+        limit: i64,
+        names: &std::collections::HashMap<String, String>,
+    ) -> Result<Vec<GlobalSearchHit>> {
+        let meta_key = self.master()?.meta_key();
+        let conn = self.conn()?;
+        let (sql, params_vec): (String, Vec<Box<dyn rusqlite::ToSql>>) = if match_expr.is_empty() {
+            (
+                format!(
+                    "SELECT t.id, t.collection_id, t.{title_col}, t.created_at, t.updated_at FROM {table} t
+                     WHERE t.deleted_at IS NULL ORDER BY t.{order_col} DESC LIMIT ?1"
+                ),
+                vec![Box::new(limit)],
+            )
+        } else {
+            (
+                format!(
+                    "SELECT t.id, t.collection_id, t.{title_col}, t.created_at, t.updated_at FROM {fts} f
+                     JOIN {table} t ON t.id = f.item_id
+                     WHERE {fts} MATCH ?1 AND t.deleted_at IS NULL ORDER BY t.{order_col} DESC LIMIT ?2"
+                ),
+                vec![Box::new(match_expr.to_string()), Box::new(limit)],
+            )
+        };
+        let mut stmt = conn.prepare(&sql).map_err(|e| JidarError::Storage(e.to_string()))?;
+        let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+        let rows = stmt
+            .query_map(refs.as_slice(), |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<Vec<u8>>>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, collection_id, title_blob, created_at, updated_at) =
+                row.map_err(|e| JidarError::Storage(e.to_string()))?;
+            let title = open_opt_text(
+                &meta_key,
+                &meta_aad(self.vault_id(), table, title_col, &id),
+                title_blob,
+            )?
+            .unwrap_or_default();
+            let collection_name = names.get(&collection_id).cloned().unwrap_or_default();
+            out.push(GlobalSearchHit {
+                item_type: item_type.to_string(),
+                item_id: id,
+                title,
+                collection_id,
+                collection_name,
+                created_at,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Global search across every collection, with optional type, collection,
+    /// tag, date and favourite filters. An empty query lists matching items
+    /// ordered by most recently updated.
+    pub fn search_global(&self, query: &str, filters: &SearchFilters) -> Result<Vec<GlobalSearchHit>> {
+        let match_expr = fts_query(query);
+        let names = self.collection_names()?;
+        let tag_index = self.load_tag_index()?;
+        let fav_index = self.load_favourite_index()?;
+        let kinds: &[(&str, &str, &str, &str)] = &[
+            ("note", "notes", "title", "fts_notes"),
+            ("file", "files", "name", "fts_files"),
+            ("secret", "secrets", "title", "fts_secrets"),
+            ("document", "documents", "title", "fts_documents"),
+            ("link", "links", "title", "fts_links"),
+        ];
+        let mut hits = Vec::new();
+        for (item_type, table, title_col, fts) in kinds {
+            if !filters.item_types.is_empty() && !filters.item_types.iter().any(|t| t == item_type) {
+                continue;
+            }
+            let mut type_hits = self.collect_global(
+                item_type,
+                table,
+                title_col,
+                fts,
+                &match_expr,
+                "updated_at",
+                300,
+                &names,
+            )?;
+            type_hits.retain(|h| {
+                if !filters.collection_ids.is_empty() && !filters.collection_ids.contains(&h.collection_id) {
+                    return false;
+                }
+                if let Some(after) = filters.updated_after {
+                    if h.updated_at < after {
+                        return false;
+                    }
+                }
+                if let Some(before) = filters.updated_before {
+                    if h.updated_at > before {
+                        return false;
+                    }
+                }
+                let key = (h.item_type.clone(), h.item_id.clone());
+                if filters.favourites_only && !fav_index.contains(&key) {
+                    return false;
+                }
+                if !filters.tag_ids.is_empty() {
+                    let tags = tag_index.get(&key);
+                    let has_tag = tags
+                        .map(|list| list.iter().any(|t| filters.tag_ids.contains(t)))
+                        .unwrap_or(false);
+                    if !has_tag {
+                        return false;
+                    }
+                }
+                true
+            });
+            hits.append(&mut type_hits);
+        }
+        hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        hits.truncate(300);
+        Ok(hits)
+    }
+
+    /// The newest items across every collection.
+    pub fn recent_items(&self, limit: usize) -> Result<Vec<GlobalSearchHit>> {
+        let names = self.collection_names()?;
+        let kinds: &[(&str, &str, &str, &str)] = &[
+            ("note", "notes", "title", "fts_notes"),
+            ("file", "files", "name", "fts_files"),
+            ("secret", "secrets", "title", "fts_secrets"),
+            ("document", "documents", "title", "fts_documents"),
+            ("link", "links", "title", "fts_links"),
+        ];
+        let mut hits = Vec::new();
+        for (item_type, table, title_col, fts) in kinds {
+            let mut type_hits = self.collect_global(
+                item_type,
+                table,
+                title_col,
+                fts,
+                "",
+                "created_at",
+                limit as i64,
+                &names,
+            )?;
+            hits.append(&mut type_hits);
+        }
+        hits.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        hits.truncate(limit);
+        Ok(hits)
+    }
+}
+
+/// One hit from a global search or listing, with its collection's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlobalSearchHit {
+    pub item_type: String,
+    pub item_id: String,
+    pub title: String,
+    pub collection_id: String,
+    pub collection_name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Filters applied on top of a search query. Empty lists mean "no restriction".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchFilters {
+    pub item_types: Vec<String>,
+    pub collection_ids: Vec<String>,
+    pub tag_ids: Vec<String>,
+    pub updated_after: Option<i64>,
+    pub updated_before: Option<i64>,
+    pub favourites_only: bool,
 }

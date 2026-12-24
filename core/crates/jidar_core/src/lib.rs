@@ -23,6 +23,7 @@ pub mod notes;
 pub mod recovery;
 pub mod search;
 pub mod secrets;
+pub mod smart_folders;
 pub mod tags;
 pub mod vault;
 
