@@ -1,0 +1,30 @@
+# Rust
+core/target/
+**/*.rs.bk
+*.pdb
+
+# Flutter / Dart
+app/.dart_tool/
+app/.packages
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/android/.gradle/
+app/android/local.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+app/windows/flutter/ephemeral/
+app/windows/build/
+app/windows/runner/Debug/
+app/windows/runner/Release/
+*.iml
+.idea/
+.vscode/
+
+# Local vaults, keys and scratch
+*.jidar
+*.key
+.env
+.DS_Store
+Thumbs.db
