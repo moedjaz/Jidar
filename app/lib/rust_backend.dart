@@ -1,0 +1,292 @@
+import 'dart:typed_data';
+
+import 'backend.dart';
+import 'models.dart';
+import 'src/rust/api.dart' as rust;
+
+export 'src/rust/frb_generated.dart' show RustLib;
+
+BigInt _h(int handle) => BigInt.from(handle);
+
+VaultCollection _collection(rust.BridgeCollection c) => VaultCollection(
+      id: c.id,
+      name: c.name,
+      icon: c.icon,
+      colour: c.colour,
+      sortOrder: c.sortOrder,
+    );
+
+VaultFile _file(rust.BridgeFile f) => VaultFile(
+      id: f.id,
+      collectionId: f.collectionId,
+      folderId: f.folderId,
+      name: f.name,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      chunkCount: f.chunkCount,
+      deletedAt: f.deletedAt,
+      createdAt: f.createdAt,
+      updatedAt: f.updatedAt,
+    );
+
+VaultNote _note(rust.BridgeNote n) => VaultNote(
+      id: n.id,
+      collectionId: n.collectionId,
+      title: n.title,
+      body: n.body,
+      deletedAt: n.deletedAt,
+      createdAt: n.createdAt,
+      updatedAt: n.updatedAt,
+    );
+
+VaultFolder _folder(rust.BridgeFolder f) => VaultFolder(
+      id: f.id,
+      collectionId: f.collectionId,
+      parentId: f.parentId,
+      name: f.name,
+    );
+
+/// Backend that forwards to the Rust core through flutter_rust_bridge.
+class RustVaultBackend implements VaultBackend {
+  @override
+  Future<bool> vaultExists(String path) => rust.vaultExists(path: path);
+
+  @override
+  Future<String> createVault(String path, String passphrase) =>
+      rust.createVault(path: path, passphrase: passphrase);
+
+  @override
+  Future<int> unlock(String path, String passphrase) async =>
+      (await rust.unlockVault(path: path, passphrase: passphrase)).toInt();
+
+  @override
+  Future<int> unlockWithRecovery(String path, String phrase) async =>
+      (await rust.unlockVaultWithRecovery(path: path, phrase: phrase)).toInt();
+
+  @override
+  Future<void> lock(int handle) => rust.lockVault(handle: _h(handle));
+
+  @override
+  Future<void> changePassphrase(int handle, String newPassphrase) =>
+      rust.changePassphrase(handle: _h(handle), newPassphrase: newPassphrase);
+
+  @override
+  Future<List<VaultCollection>> listCollections(int handle) async =>
+      (await rust.listCollections(handle: _h(handle))).map(_collection).toList();
+
+  @override
+  Future<VaultCollection> createCollection(
+    int handle,
+    String name,
+    String icon,
+    String colour,
+    int sortOrder,
+  ) async =>
+      _collection(await rust.createCollection(
+        handle: _h(handle),
+        name: name,
+        icon: icon,
+        colour: colour,
+        sortOrder: sortOrder,
+      ));
+
+  @override
+  Future<void> updateCollection(
+    int handle,
+    String id,
+    String name,
+    String icon,
+    String colour,
+    int sortOrder,
+  ) =>
+      rust.updateCollection(
+        handle: _h(handle),
+        id: id,
+        name: name,
+        icon: icon,
+        colour: colour,
+        sortOrder: sortOrder,
+      );
+
+  @override
+  Future<void> renameCollection(int handle, String id, String name) =>
+      rust.renameCollection(handle: _h(handle), id: id, name: name);
+
+  @override
+  Future<void> deleteCollection(int handle, String id) =>
+      rust.deleteCollection(handle: _h(handle), id: id);
+
+  @override
+  Future<List<VaultFile>> listFiles(
+    int handle,
+    String collectionId, {
+    bool includeDeleted = false,
+  }) async =>
+      (await rust.listFiles(
+        handle: _h(handle),
+        collectionId: collectionId,
+        includeDeleted: includeDeleted,
+      ))
+          .map(_file)
+          .toList();
+
+  @override
+  Future<VaultFile> importFile(
+    int handle,
+    String collectionId,
+    String name,
+    String mimeType,
+    Uint8List data,
+  ) async =>
+      _file(await rust.importFile(
+        handle: _h(handle),
+        collectionId: collectionId,
+        name: name,
+        mimeType: mimeType,
+        data: data,
+      ));
+
+  @override
+  Future<Uint8List> readFile(int handle, String fileId) =>
+      rust.readFile(handle: _h(handle), fileId: fileId);
+
+  @override
+  Future<Uint8List> readFileRange(int handle, String fileId, int offset, int len) =>
+      rust.readFileRange(
+        handle: _h(handle),
+        fileId: fileId,
+        offset: BigInt.from(offset),
+        len: BigInt.from(len),
+      );
+
+  @override
+  Future<void> renameFile(int handle, String fileId, String name) =>
+      rust.renameFile(handle: _h(handle), fileId: fileId, newName: name);
+
+  @override
+  Future<void> moveFile(int handle, String fileId, String folderId) =>
+      rust.moveFile(handle: _h(handle), fileId: fileId, folderId: folderId);
+
+  @override
+  Future<void> exportFile(int handle, String fileId, String destination) =>
+      rust.exportFile(handle: _h(handle), fileId: fileId, destination: destination);
+
+  @override
+  Future<void> deleteFile(int handle, String fileId) =>
+      rust.deleteFile(handle: _h(handle), fileId: fileId);
+
+  @override
+  Future<void> restoreFile(int handle, String fileId) =>
+      rust.restoreFile(handle: _h(handle), fileId: fileId);
+
+  @override
+  Future<void> purgeFile(int handle, String fileId) =>
+      rust.purgeFile(handle: _h(handle), fileId: fileId);
+
+  @override
+  Future<List<VaultFolder>> listFolders(int handle, String collectionId) async =>
+      (await rust.listFolders(handle: _h(handle), collectionId: collectionId))
+          .map(_folder)
+          .toList();
+
+  @override
+  Future<VaultFolder> createFolder(
+    int handle,
+    String collectionId,
+    String parentId,
+    String name,
+  ) async =>
+      _folder(await rust.createFolder(
+        handle: _h(handle),
+        collectionId: collectionId,
+        parentId: parentId,
+        name: name,
+      ));
+
+  @override
+  Future<void> renameFolder(int handle, String folderId, String name) =>
+      rust.renameFolder(handle: _h(handle), folderId: folderId, newName: name);
+
+  @override
+  Future<void> deleteFolder(int handle, String folderId) =>
+      rust.deleteFolder(handle: _h(handle), folderId: folderId);
+
+  @override
+  Future<List<VaultNote>> listNotes(
+    int handle,
+    String collectionId, {
+    bool includeDeleted = false,
+  }) async =>
+      (await rust.listNotes(
+        handle: _h(handle),
+        collectionId: collectionId,
+        includeDeleted: includeDeleted,
+      ))
+          .map(_note)
+          .toList();
+
+  @override
+  Future<VaultNote> createNote(int handle, String collectionId, String title, String body) async =>
+      _note(await rust.createNote(
+        handle: _h(handle),
+        collectionId: collectionId,
+        title: title,
+        body: body,
+      ));
+
+  @override
+  Future<VaultNote> updateNote(int handle, String noteId, String title, String body) async =>
+      _note(await rust.updateNote(handle: _h(handle), noteId: noteId, title: title, body: body));
+
+  @override
+  Future<void> deleteNote(int handle, String noteId) =>
+      rust.deleteNote(handle: _h(handle), noteId: noteId);
+
+  @override
+  Future<void> restoreNote(int handle, String noteId) =>
+      rust.restoreNote(handle: _h(handle), noteId: noteId);
+
+  @override
+  Future<void> purgeNote(int handle, String noteId) =>
+      rust.purgeNote(handle: _h(handle), noteId: noteId);
+
+  @override
+  Future<StorageUsage> storageUsage(int handle, String collectionId) async {
+    final u = await rust.storageUsage(handle: _h(handle), collectionId: collectionId);
+    return StorageUsage(
+      usedBytes: u.usedBytes,
+      fileCount: u.fileCount,
+      noteCount: u.noteCount,
+    );
+  }
+
+  @override
+  Future<List<SearchResult>> search(int handle, String collectionId, String query) async =>
+      (await rust.search(handle: _h(handle), collectionId: collectionId, query: query))
+          .map((h) => SearchResult(itemType: h.itemType, itemId: h.itemId, title: h.title))
+          .toList();
+
+  @override
+  Future<void> addFavourite(
+    int handle,
+    String collectionId,
+    String itemType,
+    String itemId,
+  ) =>
+      rust.addFavourite(
+        handle: _h(handle),
+        collectionId: collectionId,
+        itemType: itemType,
+        itemId: itemId,
+      );
+
+  @override
+  Future<void> removeFavourite(int handle, String itemType, String itemId) =>
+      rust.removeFavourite(handle: _h(handle), itemType: itemType, itemId: itemId);
+
+  @override
+  Future<List<Favourite>> listFavourites(int handle, String collectionId) async =>
+      (await rust.listFavourites(handle: _h(handle), collectionId: collectionId))
+          .map((f) => Favourite(itemType: f.itemType, itemId: f.itemId))
+          .toList();
+}

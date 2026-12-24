@@ -1,0 +1,137 @@
+/// Plain data types passed across the vault backend boundary.
+/// They never contain key material.
+class VaultCollection {
+  const VaultCollection({
+    required this.id,
+    required this.name,
+    required this.icon,
+    required this.colour,
+    required this.sortOrder,
+  });
+
+  final String id;
+  final String name;
+  final String icon;
+  final String colour;
+  final int sortOrder;
+
+  VaultCollection copyWith({
+    String? name,
+    String? icon,
+    String? colour,
+    int? sortOrder,
+  }) =>
+      VaultCollection(
+        id: id,
+        name: name ?? this.name,
+        icon: icon ?? this.icon,
+        colour: colour ?? this.colour,
+        sortOrder: sortOrder ?? this.sortOrder,
+      );
+}
+
+class VaultFile {
+  const VaultFile({
+    required this.id,
+    required this.collectionId,
+    required this.folderId,
+    required this.name,
+    required this.mimeType,
+    required this.sizeBytes,
+    required this.chunkCount,
+    required this.deletedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String collectionId;
+  final String folderId;
+  final String name;
+  final String mimeType;
+  final int sizeBytes;
+  final int chunkCount;
+  final int deletedAt;
+  final int createdAt;
+  final int updatedAt;
+
+  bool get isDeleted => deletedAt > 0;
+}
+
+class VaultNote {
+  const VaultNote({
+    required this.id,
+    required this.collectionId,
+    required this.title,
+    required this.body,
+    required this.deletedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String collectionId;
+  final String title;
+  final String body;
+  final int deletedAt;
+  final int createdAt;
+  final int updatedAt;
+
+  bool get isDeleted => deletedAt > 0;
+}
+
+class VaultFolder {
+  const VaultFolder({
+    required this.id,
+    required this.collectionId,
+    required this.parentId,
+    required this.name,
+  });
+
+  final String id;
+  final String collectionId;
+  final String parentId;
+  final String name;
+}
+
+class SearchResult {
+  const SearchResult({
+    required this.itemType,
+    required this.itemId,
+    required this.title,
+  });
+
+  final String itemType;
+  final String itemId;
+  final String title;
+}
+
+class StorageUsage {
+  const StorageUsage({
+    required this.usedBytes,
+    required this.fileCount,
+    required this.noteCount,
+  });
+
+  final int usedBytes;
+  final int fileCount;
+  final int noteCount;
+}
+
+class Favourite {
+  const Favourite({required this.itemType, required this.itemId});
+  final String itemType;
+  final String itemId;
+}
+
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  double value = bytes / 1024;
+  int unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return '${value.toStringAsFixed(value >= 10 ? 0 : 1)} ${units[unit]}';
+}

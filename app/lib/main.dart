@@ -1,70 +1,81 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:io';
 
-void main() {
-  runApp(const JidarApp());
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'backend.dart';
+import 'rust_backend.dart';
+import 'screens/onboarding_screen.dart';
+import 'screens/unlock_screen.dart';
+import 'screens/vault_shell.dart';
+import 'state/vault_controller.dart';
+import 'theme.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await RustLib.init();
+  final support = await getApplicationSupportDirectory();
+  final vaultPath = '${support.path}${Platform.pathSeparator}vault';
+  runApp(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
 }
 
-class JidarApp extends StatelessWidget {
-  const JidarApp({super.key});
+class JidarApp extends StatefulWidget {
+  const JidarApp({super.key, required this.backend, required this.vaultPath});
+
+  final VaultBackend backend;
+  final String vaultPath;
+
+  @override
+  State<JidarApp> createState() => _JidarAppState();
+}
+
+class _JidarAppState extends State<JidarApp> {
+  late final VaultController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VaultController(backend: widget.backend, vaultPath: widget.vaultPath);
+    _controller.init();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF3F6B5C);
-    return MaterialApp(
-      title: 'Jidar',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: seed),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: seed,
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
-      themeMode: ThemeMode.system,
-      home: const JidarHome(),
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Jidar',
+          debugShowCheckedModeBanner: false,
+          theme: buildJidarTheme(Brightness.light),
+          darkTheme: buildJidarTheme(Brightness.dark),
+          themeMode: _controller.appearance,
+          home: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => _controller.touch(),
+            child: _home(),
+          ),
+        );
+      },
     );
   }
-}
 
-class JidarHome extends StatelessWidget {
-  const JidarHome({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.shield_outlined, size: 72, color: theme.colorScheme.primary),
-                const SizedBox(height: 16),
-                Text('Jidar', style: theme.textTheme.headlineMedium),
-                const SizedBox(height: 8),
-                Text(
-                  'Your personal digital safe.',
-                  style: theme.textTheme.bodyLarge,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  'Vault onboarding lands in Phase 2.',
-                  style: theme.textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  Widget _home() {
+    if (_controller.initializing) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!_controller.hasVault || _controller.onboarding) {
+      return OnboardingScreen(controller: _controller);
+    }
+    if (!_controller.unlocked) {
+      return UnlockScreen(controller: _controller);
+    }
+    return VaultShell(controller: _controller);
   }
 }

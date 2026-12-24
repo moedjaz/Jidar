@@ -3,15 +3,21 @@
 //! Pure Rust, no network, no telemetry, no UI. See `specs/architecture.md` for the
 //! approved design this crate implements.
 
+mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. This line may not be accurate, and you can change it according to your needs. */
+
+pub mod api;
 pub mod blob;
 pub mod collections;
 pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod files;
+pub mod folders;
 pub mod header;
 pub mod keys;
+pub mod notes;
 pub mod recovery;
+pub mod search;
 pub mod vault;
 
 pub use blob::{BlobMeta, BlobStore, CHUNK_SIZE};
