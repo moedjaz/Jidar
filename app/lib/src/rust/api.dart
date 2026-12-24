@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `err`, `next_handle`, `registry`, `to_bridge_collection`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `err`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_tag`, `with_session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -306,6 +306,158 @@ Future<List<BridgeFavourite>> listFavourites({
   collectionId: collectionId,
 );
 
+Future<List<BridgeTag>> listTags({
+  required BigInt handle,
+  required String collectionId,
+}) => RustLib.instance.api.crateApiListTags(
+  handle: handle,
+  collectionId: collectionId,
+);
+
+Future<BridgeTag> createTag({
+  required BigInt handle,
+  required String collectionId,
+  required String name,
+  required String colour,
+}) => RustLib.instance.api.crateApiCreateTag(
+  handle: handle,
+  collectionId: collectionId,
+  name: name,
+  colour: colour,
+);
+
+Future<void> deleteTag({required BigInt handle, required String tagId}) =>
+    RustLib.instance.api.crateApiDeleteTag(handle: handle, tagId: tagId);
+
+Future<void> addNoteTag({
+  required BigInt handle,
+  required String noteId,
+  required String tagId,
+}) => RustLib.instance.api.crateApiAddNoteTag(
+  handle: handle,
+  noteId: noteId,
+  tagId: tagId,
+);
+
+Future<void> removeNoteTag({
+  required BigInt handle,
+  required String noteId,
+  required String tagId,
+}) => RustLib.instance.api.crateApiRemoveNoteTag(
+  handle: handle,
+  noteId: noteId,
+  tagId: tagId,
+);
+
+Future<List<BridgeNoteTag>> listNoteTags({
+  required BigInt handle,
+  required String collectionId,
+}) => RustLib.instance.api.crateApiListNoteTags(
+  handle: handle,
+  collectionId: collectionId,
+);
+
+/// Writes a self-contained encrypted backup of the open vault to `destination`.
+Future<BridgeBackupInfo> createBackup({
+  required BigInt handle,
+  required String destination,
+}) => RustLib.instance.api.crateApiCreateBackup(
+  handle: handle,
+  destination: destination,
+);
+
+Future<BridgeBackupSummary> verifyBackup({
+  required String path,
+  required String passphrase,
+}) => RustLib.instance.api.crateApiVerifyBackup(
+  path: path,
+  passphrase: passphrase,
+);
+
+Future<BridgeBackupSummary> verifyBackupWithRecovery({
+  required String path,
+  required String phrase,
+}) => RustLib.instance.api.crateApiVerifyBackupWithRecovery(
+  path: path,
+  phrase: phrase,
+);
+
+Future<BridgeBackupSummary> restoreBackup({
+  required String path,
+  required String destination,
+  required String passphrase,
+}) => RustLib.instance.api.crateApiRestoreBackup(
+  path: path,
+  destination: destination,
+  passphrase: passphrase,
+);
+
+Future<BridgeBackupSummary> restoreBackupWithRecovery({
+  required String path,
+  required String destination,
+  required String phrase,
+}) => RustLib.instance.api.crateApiRestoreBackupWithRecovery(
+  path: path,
+  destination: destination,
+  phrase: phrase,
+);
+
+class BridgeBackupInfo {
+  final String destination;
+  final PlatformInt64 bytes;
+  final PlatformInt64 entryCount;
+
+  const BridgeBackupInfo({
+    required this.destination,
+    required this.bytes,
+    required this.entryCount,
+  });
+
+  @override
+  int get hashCode =>
+      destination.hashCode ^ bytes.hashCode ^ entryCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeBackupInfo &&
+          runtimeType == other.runtimeType &&
+          destination == other.destination &&
+          bytes == other.bytes &&
+          entryCount == other.entryCount;
+}
+
+class BridgeBackupSummary {
+  final String vaultId;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 entryCount;
+  final PlatformInt64 backupBytes;
+
+  const BridgeBackupSummary({
+    required this.vaultId,
+    required this.createdAt,
+    required this.entryCount,
+    required this.backupBytes,
+  });
+
+  @override
+  int get hashCode =>
+      vaultId.hashCode ^
+      createdAt.hashCode ^
+      entryCount.hashCode ^
+      backupBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeBackupSummary &&
+          runtimeType == other.runtimeType &&
+          vaultId == other.vaultId &&
+          createdAt == other.createdAt &&
+          entryCount == other.entryCount &&
+          backupBytes == other.backupBytes;
+}
+
 class BridgeCollection {
   final String id;
   final String name;
@@ -485,6 +637,24 @@ class BridgeNote {
           updatedAt == other.updatedAt;
 }
 
+class BridgeNoteTag {
+  final String noteId;
+  final String tagId;
+
+  const BridgeNoteTag({required this.noteId, required this.tagId});
+
+  @override
+  int get hashCode => noteId.hashCode ^ tagId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeNoteTag &&
+          runtimeType == other.runtimeType &&
+          noteId == other.noteId &&
+          tagId == other.tagId;
+}
+
 class BridgeSearchHit {
   final String itemType;
   final String itemId;
@@ -532,4 +702,32 @@ class BridgeStorageUsage {
           usedBytes == other.usedBytes &&
           fileCount == other.fileCount &&
           noteCount == other.noteCount;
+}
+
+class BridgeTag {
+  final String id;
+  final String collectionId;
+  final String name;
+  final String colour;
+
+  const BridgeTag({
+    required this.id,
+    required this.collectionId,
+    required this.name,
+    required this.colour,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ collectionId.hashCode ^ name.hashCode ^ colour.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeTag &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          collectionId == other.collectionId &&
+          name == other.name &&
+          colour == other.colour;
 }

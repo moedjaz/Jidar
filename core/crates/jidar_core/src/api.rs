@@ -7,12 +7,14 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use crate::backup::{self, BackupInfo, BackupSummary};
 use crate::collections::Collection;
 use crate::error::JidarError;
 use crate::files::{FileRecord, StorageUsage};
 use crate::folders::Folder;
 use crate::notes::Note;
 use crate::search::SearchHit;
+use crate::tags::Tag;
 use crate::vault::{Session, Vault};
 
 #[derive(Clone, Debug)]
@@ -75,6 +77,35 @@ pub struct BridgeStorageUsage {
 pub struct BridgeFavourite {
     pub item_type: String,
     pub item_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeTag {
+    pub id: String,
+    pub collection_id: String,
+    pub name: String,
+    pub colour: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeNoteTag {
+    pub note_id: String,
+    pub tag_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeBackupInfo {
+    pub destination: String,
+    pub bytes: i64,
+    pub entry_count: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeBackupSummary {
+    pub vault_id: String,
+    pub created_at: i64,
+    pub entry_count: i64,
+    pub backup_bytes: i64,
 }
 
 fn registry() -> &'static Mutex<HashMap<u64, Session>> {
@@ -418,4 +449,100 @@ pub fn list_favourites(handle: u64, collection_id: String) -> Result<Vec<BridgeF
             .map(|(item_type, item_id)| BridgeFavourite { item_type, item_id })
             .collect()
     })
+}
+
+fn to_bridge_tag(t: Tag) -> BridgeTag {
+    BridgeTag {
+        id: t.id,
+        collection_id: t.collection_id,
+        name: t.name,
+        colour: t.colour,
+    }
+}
+
+pub fn list_tags(handle: u64, collection_id: String) -> Result<Vec<BridgeTag>, String> {
+    with_session(handle, |s| s.list_tags(&collection_id))
+        .map(|list| list.into_iter().map(to_bridge_tag).collect())
+}
+
+pub fn create_tag(
+    handle: u64,
+    collection_id: String,
+    name: String,
+    colour: String,
+) -> Result<BridgeTag, String> {
+    with_session(handle, |s| s.create_tag(&collection_id, &name, &colour)).map(to_bridge_tag)
+}
+
+pub fn delete_tag(handle: u64, tag_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_tag(&tag_id))
+}
+
+pub fn add_note_tag(handle: u64, note_id: String, tag_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.add_note_tag(&note_id, &tag_id))
+}
+
+pub fn remove_note_tag(handle: u64, note_id: String, tag_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.remove_note_tag(&note_id, &tag_id))
+}
+
+pub fn list_note_tags(handle: u64, collection_id: String) -> Result<Vec<BridgeNoteTag>, String> {
+    with_session(handle, |s| s.list_note_tags(&collection_id)).map(|list| {
+        list.into_iter()
+            .map(|(note_id, tag_id)| BridgeNoteTag { note_id, tag_id })
+            .collect()
+    })
+}
+
+fn to_bridge_backup_summary(s: BackupSummary) -> BridgeBackupSummary {
+    BridgeBackupSummary {
+        vault_id: s.vault_id,
+        created_at: s.created_at as i64,
+        entry_count: s.entry_count as i64,
+        backup_bytes: s.backup_bytes as i64,
+    }
+}
+
+/// Writes a self-contained encrypted backup of the open vault to `destination`.
+pub fn create_backup(handle: u64, destination: String) -> Result<BridgeBackupInfo, String> {
+    with_session(handle, |s| s.create_backup(&destination)).map(|i: BackupInfo| BridgeBackupInfo {
+        destination: i.destination,
+        bytes: i.bytes as i64,
+        entry_count: i.entry_count as i64,
+    })
+}
+
+pub fn verify_backup(path: String, passphrase: String) -> Result<BridgeBackupSummary, String> {
+    backup::verify_backup(&path, &passphrase)
+        .map(to_bridge_backup_summary)
+        .map_err(err)
+}
+
+pub fn verify_backup_with_recovery(
+    path: String,
+    phrase: String,
+) -> Result<BridgeBackupSummary, String> {
+    backup::verify_backup_with_recovery(&path, &phrase)
+        .map(to_bridge_backup_summary)
+        .map_err(err)
+}
+
+pub fn restore_backup(
+    path: String,
+    destination: String,
+    passphrase: String,
+) -> Result<BridgeBackupSummary, String> {
+    backup::restore_backup(&path, &destination, &passphrase)
+        .map(to_bridge_backup_summary)
+        .map_err(err)
+}
+
+pub fn restore_backup_with_recovery(
+    path: String,
+    destination: String,
+    phrase: String,
+) -> Result<BridgeBackupSummary, String> {
+    backup::restore_backup_with_recovery(&path, &destination, &phrase)
+        .map(to_bridge_backup_summary)
+        .map_err(err)
 }

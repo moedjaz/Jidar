@@ -135,3 +135,49 @@ String formatBytes(int bytes) {
   }
   return '${value.toStringAsFixed(value >= 10 ? 0 : 1)} ${units[unit]}';
 }
+
+class VaultTag {
+  const VaultTag({
+    required this.id,
+    required this.collectionId,
+    required this.name,
+    required this.colour,
+  });
+
+  final String id;
+  final String collectionId;
+  final String name;
+  final String colour;
+}
+
+class NoteTag {
+  const NoteTag({required this.noteId, required this.tagId});
+  final String noteId;
+  final String tagId;
+}
+
+class BackupInfo {
+  const BackupInfo({
+    required this.destination,
+    required this.bytes,
+    required this.entryCount,
+  });
+
+  final String destination;
+  final int bytes;
+  final int entryCount;
+}
+
+class BackupSummary {
+  const BackupSummary({
+    required this.vaultId,
+    required this.createdAt,
+    required this.entryCount,
+    required this.backupBytes,
+  });
+
+  final String vaultId;
+  final int createdAt;
+  final int entryCount;
+  final int backupBytes;
+}

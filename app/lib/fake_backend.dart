@@ -421,4 +421,91 @@ class FakeVaultBackend implements VaultBackend {
   Future<List<Favourite>> listFavourites(int handle, String collectionId) async {
     return List<Favourite>.from(_favourites[_vault(handle)] ?? []);
   }
+
+  static final Map<String, List<VaultTag>> _tags = {};
+  static final Map<String, List<NoteTag>> _noteTags = {};
+  static final Map<String, String> _backupPassphrases = {};
+  static int _seq = 1;
+
+  String _tagId() => 'extra${_seq++}';
+
+  @override
+  Future<List<VaultTag>> listTags(int handle, String collectionId) async {
+    final vault = _vault(handle);
+    return (_tags[vault] ?? []).where((t) => t.collectionId == collectionId).toList();
+  }
+
+  @override
+  Future<VaultTag> createTag(int handle, String collectionId, String name, String colour) async {
+    final vault = _vault(handle);
+    final tag = VaultTag(id: _tagId(), collectionId: collectionId, name: name, colour: colour);
+    _tags.putIfAbsent(vault, () => []).add(tag);
+    return tag;
+  }
+
+  @override
+  Future<void> deleteTag(int handle, String tagId) async {
+    final vault = _vault(handle);
+    _tags[vault]?.removeWhere((t) => t.id == tagId);
+    _noteTags[vault]?.removeWhere((nt) => nt.tagId == tagId);
+  }
+
+  @override
+  Future<void> addNoteTag(int handle, String noteId, String tagId) async {
+    final vault = _vault(handle);
+    final list = _noteTags.putIfAbsent(vault, () => []);
+    if (!list.any((nt) => nt.noteId == noteId && nt.tagId == tagId)) {
+      list.add(NoteTag(noteId: noteId, tagId: tagId));
+    }
+  }
+
+  @override
+  Future<void> removeNoteTag(int handle, String noteId, String tagId) async {
+    final vault = _vault(handle);
+    _noteTags[vault]?.removeWhere((nt) => nt.noteId == noteId && nt.tagId == tagId);
+  }
+
+  @override
+  Future<List<NoteTag>> listNoteTags(int handle, String collectionId) async {
+    final vault = _vault(handle);
+    return List<NoteTag>.from(_noteTags[vault] ?? []);
+  }
+
+  @override
+  Future<BackupInfo> createBackup(int handle, String destination) async {
+    final vault = _vault(handle);
+    _backupPassphrases[destination] = _passphrases[vault] ?? '';
+    return BackupInfo(destination: destination, bytes: 1024, entryCount: 3);
+  }
+
+  @override
+  Future<BackupSummary> verifyBackup(String path, String passphrase) async {
+    if (_backupPassphrases[path] == null) throw StateError('backup not found');
+    if (_backupPassphrases[path] != passphrase) throw StateError('invalid credentials');
+    return const BackupSummary(vaultId: 'vault', createdAt: 0, entryCount: 3, backupBytes: 1024);
+  }
+
+  @override
+  Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase) async {
+    if (phrase.split(' ').length != 24) throw StateError('invalid recovery phrase');
+    return verifyBackup(path, _backupPassphrases[path] ?? '');
+  }
+
+  @override
+  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase) async {
+    await verifyBackup(path, passphrase);
+    _passphrases[destination] = passphrase;
+    _collections.putIfAbsent(destination, () => []);
+    _files.putIfAbsent(destination, () => []);
+    _notes.putIfAbsent(destination, () => []);
+    _folders.putIfAbsent(destination, () => []);
+    _favourites.putIfAbsent(destination, () => []);
+    return verifyBackup(path, passphrase);
+  }
+
+  @override
+  Future<BackupSummary> restoreBackupWithRecovery(String path, String destination, String phrase) async {
+    if (phrase.split(' ').length != 24) throw StateError('invalid recovery phrase');
+    return restoreBackup(path, destination, _backupPassphrases[path] ?? '');
+  }
 }

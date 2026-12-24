@@ -107,4 +107,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Learning'), findsWidgets);
   });
+
+  testWidgets('note tags are created, attached and filter the notes list', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('section-notes')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('new-note-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Untitled note'), findsOneWidget);
+
+    await tester.tap(find.text('Untitled note'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('note-new-tag')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('note-new-tag-field')), 'urgent');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('note-tag-urgent')), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('tag-filter-urgent')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tag-filter-urgent')));
+    await tester.pumpAndSettle();
+    expect(find.text('Untitled note'), findsOneWidget);
+  });
 }
+
