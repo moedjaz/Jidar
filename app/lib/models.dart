@@ -342,3 +342,66 @@ class ExpiringItem {
   final int expiry;
   final int daysLeft;
 }
+
+class GlobalSearchHit {
+  const GlobalSearchHit({
+    required this.itemType,
+    required this.itemId,
+    required this.title,
+    required this.collectionId,
+    required this.collectionName,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String itemType;
+  final String itemId;
+  final String title;
+  final String collectionId;
+  final String collectionName;
+  final int createdAt;
+  final int updatedAt;
+
+  String get displayTitle => title.trim().isEmpty ? '(untitled)' : title;
+}
+
+String itemTypeLabel(String type) {
+  switch (type) {
+    case 'note':
+      return 'Note';
+    case 'file':
+      return 'File';
+    case 'document':
+      return 'Document';
+    case 'secret':
+      return 'Secret';
+    case 'link':
+      return 'Link';
+    default:
+      return type;
+  }
+}
+
+class SmartFolder {
+  const SmartFolder({
+    required this.id,
+    required this.collectionId,
+    required this.name,
+    required this.query,
+    required this.types,
+    required this.tagIds,
+    required this.days,
+    required this.favouritesOnly,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String collectionId;
+  final String name;
+  final String query;
+  final List<String> types;
+  final List<String> tagIds;
+  final int days;
+  final bool favouritesOnly;
+  final int createdAt;
+}

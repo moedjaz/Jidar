@@ -415,3 +415,70 @@ fn documents_attachments_search_and_expiry() {
         assert!(!db_bytes.windows(needle.len()).any(|w| w == needle));
     }
 }
+
+#[test]
+fn global_search_filters_recent_and_smart_folders() {
+    use jidar_core::search::SearchFilters;
+
+    let (vault, _phrase, _dir) = create_vault("global");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let work = session.create_collection("Work", "briefcase", "#223344", 0).unwrap();
+    let personal = session.create_collection("Personal", "home", "#445566", 1).unwrap();
+
+    let work_note = session.create_note(&work.id, "Quarterly budget report", "numbers").unwrap();
+    let personal_note = session.create_note(&personal.id, "Holiday budget ideas", "fun").unwrap();
+    session.create_secret(&personal.id, None, "password", "Bank login", "u", "v", "", "", None).unwrap();
+    let tag = session.create_tag(&work.id, "finance", "#117733").unwrap();
+    session.add_note_tag(&work_note.id, &tag.id).unwrap();
+    session.add_favourite(&work.id, "note", &work_note.id).unwrap();
+
+    let all = session.search_global("budget", &SearchFilters::default()).unwrap();
+    assert_eq!(all.len(), 2);
+    let names: Vec<&str> = all.iter().map(|h| h.collection_name.as_str()).collect();
+    assert!(names.contains(&"Work") && names.contains(&"Personal"));
+
+    let only_work = SearchFilters {
+        collection_ids: vec![work.id.clone()],
+        ..Default::default()
+    };
+    let hits = session.search_global("budget", &only_work).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].item_id, work_note.id);
+    assert_eq!(hits[0].item_type, "note");
+
+    let tagged = SearchFilters { tag_ids: vec![tag.id.clone()], ..Default::default() };
+    assert_eq!(session.search_global("budget", &tagged).unwrap().len(), 1);
+    assert_eq!(session.search_global("bank", &tagged).unwrap().len(), 0);
+
+    let favs = SearchFilters { favourites_only: true, item_types: vec!["note".into()], ..Default::default() };
+    let fav_hits = session.search_global("", &favs).unwrap();
+    assert_eq!(fav_hits.len(), 1);
+    assert_eq!(fav_hits[0].item_id, work_note.id);
+
+    let future_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + 3600;
+    let future = SearchFilters { updated_after: Some(future_ts), ..Default::default() };
+    assert!(session.search_global("budget", &future).unwrap().is_empty());
+
+    let recent = session.recent_items(3).unwrap();
+    assert_eq!(recent.len(), 3);
+    assert!(recent.iter().all(|h| !h.collection_name.is_empty()));
+
+    let folder = session
+        .create_smart_folder(&work.id, "Budget notes", "budget", &["note".to_string()], &[], 30, false)
+        .unwrap();
+    assert_eq!(folder.name, "Budget notes");
+    assert_eq!(session.list_smart_folders(&work.id).unwrap().len(), 1);
+    let smart_hits = session.run_smart_folder(&folder.id).unwrap();
+    assert_eq!(smart_hits.len(), 1);
+    assert_eq!(smart_hits[0].item_id, work_note.id);
+    assert_ne!(smart_hits[0].item_id, personal_note.id);
+    session.delete_smart_folder(&folder.id).unwrap();
+    assert!(session.list_smart_folders(&work.id).unwrap().is_empty());
+    assert!(session.run_smart_folder(&folder.id).is_err());
+}
+
+

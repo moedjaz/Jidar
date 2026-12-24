@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_tag`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `with_session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -635,6 +635,75 @@ Future<List<BridgeExpiringItem>> expiringItems({
   withinDays: withinDays,
 );
 
+Future<List<BridgeGlobalHit>> searchGlobal({
+  required BigInt handle,
+  required String query,
+  required List<String> itemTypes,
+  required List<String> collectionIds,
+  required List<String> tagIds,
+  required PlatformInt64 updatedAfter,
+  required PlatformInt64 updatedBefore,
+  required bool favouritesOnly,
+}) => RustLib.instance.api.crateApiSearchGlobal(
+  handle: handle,
+  query: query,
+  itemTypes: itemTypes,
+  collectionIds: collectionIds,
+  tagIds: tagIds,
+  updatedAfter: updatedAfter,
+  updatedBefore: updatedBefore,
+  favouritesOnly: favouritesOnly,
+);
+
+Future<List<BridgeGlobalHit>> recentItems({
+  required BigInt handle,
+  required PlatformInt64 limit,
+}) => RustLib.instance.api.crateApiRecentItems(handle: handle, limit: limit);
+
+Future<List<BridgeSmartFolder>> listSmartFolders({
+  required BigInt handle,
+  required String collectionId,
+}) => RustLib.instance.api.crateApiListSmartFolders(
+  handle: handle,
+  collectionId: collectionId,
+);
+
+Future<BridgeSmartFolder> createSmartFolder({
+  required BigInt handle,
+  required String collectionId,
+  required String name,
+  required String query,
+  required List<String> types,
+  required List<String> tagIds,
+  required PlatformInt64 days,
+  required bool favouritesOnly,
+}) => RustLib.instance.api.crateApiCreateSmartFolder(
+  handle: handle,
+  collectionId: collectionId,
+  name: name,
+  query: query,
+  types: types,
+  tagIds: tagIds,
+  days: days,
+  favouritesOnly: favouritesOnly,
+);
+
+Future<void> deleteSmartFolder({
+  required BigInt handle,
+  required String smartFolderId,
+}) => RustLib.instance.api.crateApiDeleteSmartFolder(
+  handle: handle,
+  smartFolderId: smartFolderId,
+);
+
+Future<List<BridgeGlobalHit>> runSmartFolder({
+  required BigInt handle,
+  required String smartFolderId,
+}) => RustLib.instance.api.crateApiRunSmartFolder(
+  handle: handle,
+  smartFolderId: smartFolderId,
+);
+
 class BridgeBackupInfo {
   final String destination;
   final PlatformInt64 bytes;
@@ -951,6 +1020,49 @@ class BridgeFolder {
           name == other.name;
 }
 
+class BridgeGlobalHit {
+  final String itemType;
+  final String itemId;
+  final String title;
+  final String collectionId;
+  final String collectionName;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const BridgeGlobalHit({
+    required this.itemType,
+    required this.itemId,
+    required this.title,
+    required this.collectionId,
+    required this.collectionName,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      itemType.hashCode ^
+      itemId.hashCode ^
+      title.hashCode ^
+      collectionId.hashCode ^
+      collectionName.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeGlobalHit &&
+          runtimeType == other.runtimeType &&
+          itemType == other.itemType &&
+          itemId == other.itemId &&
+          title == other.title &&
+          collectionId == other.collectionId &&
+          collectionName == other.collectionName &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
+}
+
 class BridgeItemTag {
   final String itemType;
   final String itemId;
@@ -1121,6 +1233,57 @@ class BridgeSecret {
           deletedAt == other.deletedAt &&
           createdAt == other.createdAt &&
           updatedAt == other.updatedAt;
+}
+
+class BridgeSmartFolder {
+  final String id;
+  final String collectionId;
+  final String name;
+  final String query;
+  final List<String> types;
+  final List<String> tagIds;
+  final PlatformInt64 days;
+  final bool favouritesOnly;
+  final PlatformInt64 createdAt;
+
+  const BridgeSmartFolder({
+    required this.id,
+    required this.collectionId,
+    required this.name,
+    required this.query,
+    required this.types,
+    required this.tagIds,
+    required this.days,
+    required this.favouritesOnly,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      collectionId.hashCode ^
+      name.hashCode ^
+      query.hashCode ^
+      types.hashCode ^
+      tagIds.hashCode ^
+      days.hashCode ^
+      favouritesOnly.hashCode ^
+      createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeSmartFolder &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          collectionId == other.collectionId &&
+          name == other.name &&
+          query == other.query &&
+          types == other.types &&
+          tagIds == other.tagIds &&
+          days == other.days &&
+          favouritesOnly == other.favouritesOnly &&
+          createdAt == other.createdAt;
 }
 
 class BridgeStorageUsage {

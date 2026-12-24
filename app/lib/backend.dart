@@ -157,3 +157,31 @@ abstract class VaultDocumentBackend {
   Future<void> detachDocumentFile(int handle, String documentId, String fileId);
   Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays);
 }
+
+/// Cross-collection search, smart folders and recently added items.
+abstract class VaultDiscoveryBackend {
+  Future<List<GlobalSearchHit>> searchGlobal(
+    int handle, {
+    required String query,
+    List<String> itemTypes = const [],
+    List<String> collectionIds = const [],
+    List<String> tagIds = const [],
+    int updatedAfter = 0,
+    int updatedBefore = 0,
+    bool favouritesOnly = false,
+  });
+  Future<List<GlobalSearchHit>> recentItems(int handle, int limit);
+  Future<List<SmartFolder>> listSmartFolders(int handle, String collectionId);
+  Future<SmartFolder> createSmartFolder(
+    int handle,
+    String collectionId, {
+    required String name,
+    required String query,
+    required List<String> types,
+    required List<String> tagIds,
+    required int days,
+    required bool favouritesOnly,
+  });
+  Future<void> deleteSmartFolder(int handle, String smartFolderId);
+  Future<List<GlobalSearchHit>> runSmartFolder(int handle, String smartFolderId);
+}
