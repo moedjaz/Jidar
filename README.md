@@ -1,3 +1,125 @@
-# Jidar
-an app which stores all imprtant necessary information in one place!
-no need to beat around the bush
+# 🛡️ Jidar
+
+> **An app which stores all important, necessary information in one place — no need to beat around the bush.**
+
+Jidar is a premium, cross-platform, offline-first **personal security vault**. It keeps your most sensitive files, documents, passwords, secrets, notes, and saved links locked behind strong, modern cryptography — inside a real native app on every device you use.
+
+---
+
+## ✨ What is Jidar?
+
+Jidar (from *jidār*, the Arabic word for "wall") is a **native personal safe** for everything you would rather not hand to a cloud drive or a sticky note. Built as real desktop and mobile applications — not a website — it gives you one calm, private place to keep:
+
+- 📁 **Encrypted files** — contracts, IDs, scans, photos, and anything else you need to protect.
+- 📄 **Documents** — the important paperwork of your life, stored safely and findable.
+- 🔑 **Passwords & secrets** — logins, API keys, recovery codes, and private credentials.
+- 📝 **Secure notes** — sensitive records and thoughts you want kept strictly to yourself.
+- 🔗 **Saved links** — YouTube videos, playlists, channels, and web pages worth keeping.
+
+Everything is encrypted on your device, with your key, before it ever touches a disk.
+
+---
+
+## 🎯 The Problem
+
+Your digital life is scattered across cloud drives, browser bookmarks, notes apps, and password managers — each one a different company's servers holding pieces of the most private things you own.
+
+- 🕵️ **Cloud storage is someone else's computer.** Convenient, yes — but your private documents are sitting on servers you do not control.
+- 🗃️ **Sensitive files end up in the wrong place.** Downloads folders, email attachments, and chat histories were never built to hold your identity documents.
+- 🧩 **Bookmarks and "watch later" lists leak metadata.** What you save and when you save it tells a story, even when the content is public.
+- 📴 **Online-first tools stop working offline.** The moment you lose connectivity, your own data becomes unreachable.
+- 🗂️ **One pile for everything.** Work, money, learning, and personal life all mixed together — hard to organize, harder to lock down separately.
+
+**Jidar is the answer:** a single, beautiful safe that is yours to hold.
+
+---
+
+## 🔐 Security
+
+Jidar is built security-first, because a vault is only as good as the cryptography underneath it.
+
+- 🔑 **Argon2id** — your master passphrase is stretched into a strong key with a memory-hard, GPU-resistant KDF.
+- 🛡️ **XChaCha20-Poly1305** — modern authenticated encryption for every stored secret and file chunk. Tampering is detected, not tolerated.
+- 🗄️ **SQLCipher encrypted database** — vault metadata, notes, entries, and indexes live in a fully encrypted SQLite database.
+- 🧱 **Chunked file encryption** — large files are encrypted in chunks, so they stream safely, stay authenticated end to end, and never need to be decrypted in full to be accessed.
+- 🗝️ **Master key wrapping** — a random data-encryption key protects your vault; that key is itself wrapped by the key derived from your passphrase, so changing your passphrase never requires re-encrypting the whole vault.
+- 📜 **24-word recovery phrase** — a human-friendly recovery phrase can restore access to your vault if you lose your passphrase. It is shown once, and it is yours to guard carefully.
+- 👤 **Biometrics unlock key material** — on devices that support it, Face ID, Touch ID, or fingerprint unlock releases the protected key material from secure OS storage. Your raw key never leaves the device.
+
+> **Honest note:** Jidar's cryptographic design will be **independently reviewed before any "audited" claim is made**. Until then, we say what we do — not more.
+
+---
+
+## 📴 Offline-first
+
+Jidar works **completely offline**. Your vault, your files, your passwords, your notes, and your saved links are all available with **no internet connection at all** — on a plane, in a basement, or in a place that was never online to begin with.
+
+- 📦 All core features are local-first by design.
+- ☁️ **Optional** sync, when you choose to enable it, is **end-to-end encrypted** — the sync server only ever sees ciphertext.
+- 🔌 No account is required to use Jidar.
+
+---
+
+## 🗂️ Vault Collections
+
+Organize your life into **collections** — separate vaults, each with its own identity:
+
+- 🏷️ Custom **name**, **icon**, and **colour** for every collection.
+- 🗂️ Create as many as you need — for example:
+  - 🎓 **Learning**
+  - 💼 **Work**
+  - 🏠 **Personal**
+  - 💻 **Development**
+  - 💰 **Finance**
+- 🔒 Each collection keeps its own contents cleanly separated, so work stays work and everything else stays private.
+
+---
+
+## 🔗 Link Vault
+
+A dedicated place for the links you want to keep:
+
+- 🎬 Save **YouTube videos**, **playlists**, and **channels**.
+- 🌐 Save **web links** of any kind.
+- 📝 Attach **metadata**, personal **notes**, and **tags**.
+- 📴 Works **offline** — metadata is fetched while online, and your library stays usable with no connection at all.
+
+---
+
+## 🖥️ Platforms
+
+Jidar is designed as native applications across desktop and mobile:
+
+| Platform | Status |
+| --- | --- |
+| 🪟 **Windows 10 / 11** | 📋 Planned |
+| 🍎 **macOS** | 📋 Planned |
+| 🤖 **Android** | 📋 Planned |
+| 📱 **iOS** | 📋 Planned |
+
+---
+
+## 🧱 Technology Stack
+
+- 🎨 **Flutter** — a polished, native-feeling UI across desktop and mobile.
+- 🦀 **Rust core** — one shared, memory-safe engine for cryptography, vault storage, and file encryption, used by every platform.
+
+The result: a consistent, trustworthy core with a beautiful interface on top.
+
+---
+
+## 🚧 Project Status
+
+Jidar is in active development.
+
+- ✅ **Phase 1 — Architecture:** approved.
+- 🛠️ **Phase 2 — Core vault:** in progress.
+- 📦 **Releases:** none yet.
+
+Watch this space. 👀
+
+---
+
+## 👤 Author
+
+**Made by Abdullah Ejaz**
