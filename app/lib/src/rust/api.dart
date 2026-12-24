@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `err`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_tag`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_hit`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_tag`, `with_session`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -523,6 +523,118 @@ Future<List<BridgeItemTag>> listItemTags({
   collectionId: collectionId,
 );
 
+Future<List<BridgeDocument>> listDocuments({
+  required BigInt handle,
+  required String collectionId,
+  required bool includeDeleted,
+}) => RustLib.instance.api.crateApiListDocuments(
+  handle: handle,
+  collectionId: collectionId,
+  includeDeleted: includeDeleted,
+);
+
+Future<BridgeDocument> createDocument({
+  required BigInt handle,
+  required String collectionId,
+  required String folderId,
+  required String category,
+  required String title,
+  required String number,
+  required PlatformInt64 issueDate,
+  required PlatformInt64 expiry,
+  required String notes,
+  required List<BridgeDocumentField> customFields,
+}) => RustLib.instance.api.crateApiCreateDocument(
+  handle: handle,
+  collectionId: collectionId,
+  folderId: folderId,
+  category: category,
+  title: title,
+  number: number,
+  issueDate: issueDate,
+  expiry: expiry,
+  notes: notes,
+  customFields: customFields,
+);
+
+Future<BridgeDocument> updateDocument({
+  required BigInt handle,
+  required String documentId,
+  required String folderId,
+  required String category,
+  required String title,
+  required String number,
+  required PlatformInt64 issueDate,
+  required PlatformInt64 expiry,
+  required String notes,
+  required List<BridgeDocumentField> customFields,
+}) => RustLib.instance.api.crateApiUpdateDocument(
+  handle: handle,
+  documentId: documentId,
+  folderId: folderId,
+  category: category,
+  title: title,
+  number: number,
+  issueDate: issueDate,
+  expiry: expiry,
+  notes: notes,
+  customFields: customFields,
+);
+
+Future<void> deleteDocument({
+  required BigInt handle,
+  required String documentId,
+}) => RustLib.instance.api.crateApiDeleteDocument(
+  handle: handle,
+  documentId: documentId,
+);
+
+Future<void> restoreDocument({
+  required BigInt handle,
+  required String documentId,
+}) => RustLib.instance.api.crateApiRestoreDocument(
+  handle: handle,
+  documentId: documentId,
+);
+
+Future<void> purgeDocument({
+  required BigInt handle,
+  required String documentId,
+}) => RustLib.instance.api.crateApiPurgeDocument(
+  handle: handle,
+  documentId: documentId,
+);
+
+Future<void> attachDocumentFile({
+  required BigInt handle,
+  required String documentId,
+  required String fileId,
+}) => RustLib.instance.api.crateApiAttachDocumentFile(
+  handle: handle,
+  documentId: documentId,
+  fileId: fileId,
+);
+
+Future<void> detachDocumentFile({
+  required BigInt handle,
+  required String documentId,
+  required String fileId,
+}) => RustLib.instance.api.crateApiDetachDocumentFile(
+  handle: handle,
+  documentId: documentId,
+  fileId: fileId,
+);
+
+Future<List<BridgeExpiringItem>> expiringItems({
+  required BigInt handle,
+  required String collectionId,
+  required PlatformInt64 withinDays,
+}) => RustLib.instance.api.crateApiExpiringItems(
+  handle: handle,
+  collectionId: collectionId,
+  withinDays: withinDays,
+);
+
 class BridgeBackupInfo {
   final String destination;
   final PlatformInt64 bytes;
@@ -612,6 +724,130 @@ class BridgeCollection {
           icon == other.icon &&
           colour == other.colour &&
           sortOrder == other.sortOrder;
+}
+
+class BridgeDocument {
+  final String id;
+  final String collectionId;
+  final String folderId;
+  final String category;
+  final String title;
+  final String number;
+  final PlatformInt64 issueDate;
+  final PlatformInt64 expiry;
+  final String notes;
+  final List<BridgeDocumentField> customFields;
+  final List<String> fileIds;
+  final PlatformInt64 deletedAt;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const BridgeDocument({
+    required this.id,
+    required this.collectionId,
+    required this.folderId,
+    required this.category,
+    required this.title,
+    required this.number,
+    required this.issueDate,
+    required this.expiry,
+    required this.notes,
+    required this.customFields,
+    required this.fileIds,
+    required this.deletedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      collectionId.hashCode ^
+      folderId.hashCode ^
+      category.hashCode ^
+      title.hashCode ^
+      number.hashCode ^
+      issueDate.hashCode ^
+      expiry.hashCode ^
+      notes.hashCode ^
+      customFields.hashCode ^
+      fileIds.hashCode ^
+      deletedAt.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeDocument &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          collectionId == other.collectionId &&
+          folderId == other.folderId &&
+          category == other.category &&
+          title == other.title &&
+          number == other.number &&
+          issueDate == other.issueDate &&
+          expiry == other.expiry &&
+          notes == other.notes &&
+          customFields == other.customFields &&
+          fileIds == other.fileIds &&
+          deletedAt == other.deletedAt &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
+}
+
+class BridgeDocumentField {
+  final String label;
+  final String value;
+
+  const BridgeDocumentField({required this.label, required this.value});
+
+  @override
+  int get hashCode => label.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeDocumentField &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          value == other.value;
+}
+
+class BridgeExpiringItem {
+  final String itemType;
+  final String itemId;
+  final String title;
+  final PlatformInt64 expiry;
+  final PlatformInt64 daysLeft;
+
+  const BridgeExpiringItem({
+    required this.itemType,
+    required this.itemId,
+    required this.title,
+    required this.expiry,
+    required this.daysLeft,
+  });
+
+  @override
+  int get hashCode =>
+      itemType.hashCode ^
+      itemId.hashCode ^
+      title.hashCode ^
+      expiry.hashCode ^
+      daysLeft.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeExpiringItem &&
+          runtimeType == other.runtimeType &&
+          itemType == other.itemType &&
+          itemId == other.itemId &&
+          title == other.title &&
+          expiry == other.expiry &&
+          daysLeft == other.daysLeft;
 }
 
 class BridgeFavourite {

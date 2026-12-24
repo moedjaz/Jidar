@@ -337,3 +337,81 @@ fn secrets_lifecycle_and_reauth_reveal() {
         assert!(!db_bytes.windows(needle.len()).any(|w| w == needle));
     }
 }
+
+#[test]
+fn documents_attachments_search_and_expiry() {
+    use jidar_core::DocumentField;
+    let (vault, _phrase, dir) = create_vault("documents");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let personal = session.create_collection("Personal", "home", "#111111", 0).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+
+    let passport = session
+        .create_document(
+            &personal.id,
+            None,
+            "passport",
+            "Passport",
+            "P1234567",
+            Some(1_600_000_000),
+            Some(now + 20 * 86_400),
+            "renew before travel",
+            &[DocumentField { label: "Country".into(), value: "India".into() }],
+        )
+        .unwrap();
+    assert_eq!(passport.category, "passport");
+    let listed = session.list_documents(&personal.id, false).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].number, "P1234567");
+    assert_eq!(listed[0].custom_fields[0].label, "Country");
+
+    let scan = session
+        .import_file(&personal.id, "passport-scan.png", Some("image/png"), b"scanbytes")
+        .unwrap();
+    session.attach_document_file(&passport.id, &scan.id).unwrap();
+    let listed = session.list_documents(&personal.id, false).unwrap();
+    assert_eq!(listed[0].file_ids, vec![scan.id.clone()]);
+    session.detach_document_file(&passport.id, &scan.id).unwrap();
+    session.attach_document_file(&passport.id, &scan.id).unwrap();
+
+    assert!(session
+        .create_document(&personal.id, None, "bogus", "X", "", None, None, "", &[])
+        .is_err());
+
+    let updated = session
+        .update_document(&passport.id, None, "passport", "Passport (IN)", "P7654321", None, Some(now + 10 * 86_400), "n", &[])
+        .unwrap();
+    assert_eq!(updated.number, "P7654321");
+    assert!(updated.custom_fields.is_empty());
+
+    let hits = session.search(&personal.id, "Passport").unwrap();
+    assert!(hits.iter().any(|h| h.item_type == "document" && h.item_id == passport.id));
+
+    session
+        .create_secret(&personal.id, None, "api_key", "Old API key", "", "v", "", "", Some(now + 5 * 86_400))
+        .unwrap();
+    session
+        .create_secret(&personal.id, None, "password", "No expiry", "", "v", "", "", None)
+        .unwrap();
+    let items = session.expiring_items(&personal.id, 30).unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].item_type, "secret");
+    assert!(items.iter().any(|i| i.item_type == "document" && i.days_left >= 9 && i.days_left <= 11));
+
+    session.delete_document(&passport.id).unwrap();
+    assert_eq!(session.list_documents(&personal.id, false).unwrap().len(), 0);
+    session.restore_document(&passport.id).unwrap();
+    assert_eq!(session.list_documents(&personal.id, false).unwrap().len(), 1);
+    session.delete_document(&passport.id).unwrap();
+    session.purge_document(&passport.id).unwrap();
+    assert!(session.list_documents(&personal.id, true).unwrap().is_empty());
+
+    drop(session);
+    let db_bytes = fs::read(dir.join("vault.db")).unwrap();
+    for needle in [b"P7654321".as_slice(), b"Passport".as_slice()] {
+        assert!(!db_bytes.windows(needle.len()).any(|w| w == needle));
+    }
+}

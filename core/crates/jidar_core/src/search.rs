@@ -98,6 +98,28 @@ impl Session {
                 title,
             });
         }
+
+        let mut doc_stmt = conn
+            .prepare(
+                "SELECT d.id, d.title FROM fts_documents f JOIN documents d ON d.id = f.item_id
+                 WHERE fts_documents MATCH ?1 AND f.collection_id = ?2 AND d.deleted_at IS NULL
+                 ORDER BY d.updated_at DESC LIMIT 50",
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let doc_rows = doc_stmt
+            .query_map(params![match_expr, collection_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        for row in doc_rows {
+            let (id, title_blob) = row.map_err(|e| JidarError::Storage(e.to_string()))?;
+            let title = open_text(&meta_key, &meta_aad(self.vault_id(), "documents", "title", &id), &title_blob)?;
+            hits.push(SearchHit {
+                item_type: "document".into(),
+                item_id: id,
+                title,
+            });
+        }
         Ok(hits)
     }
 

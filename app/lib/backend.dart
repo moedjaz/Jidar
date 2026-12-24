@@ -4,7 +4,7 @@ import 'models.dart';
 
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
-abstract class VaultBackend implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend {
+abstract class VaultBackend implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -121,4 +121,39 @@ abstract class VaultSecretBackend {
   Future<void> deleteSecret(int handle, String secretId);
   Future<void> restoreSecret(int handle, String secretId);
   Future<void> purgeSecret(int handle, String secretId);
+}
+
+/// Document manager operations.
+abstract class VaultDocumentBackend {
+  Future<List<VaultDocument>> listDocuments(int handle, String collectionId, {bool includeDeleted = false});
+  Future<VaultDocument> createDocument(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+  });
+  Future<VaultDocument> updateDocument(
+    int handle,
+    String documentId, {
+    required String folderId,
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+  });
+  Future<void> deleteDocument(int handle, String documentId);
+  Future<void> restoreDocument(int handle, String documentId);
+  Future<void> purgeDocument(int handle, String documentId);
+  Future<void> attachDocumentFile(int handle, String documentId, String fileId);
+  Future<void> detachDocumentFile(int handle, String documentId, String fileId);
+  Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays);
 }

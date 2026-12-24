@@ -684,3 +684,177 @@ pub fn list_item_tags(handle: u64, collection_id: String) -> Result<Vec<BridgeIt
             .collect()
     })
 }
+
+#[derive(Clone, Debug)]
+pub struct BridgeDocumentField {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeDocument {
+    pub id: String,
+    pub collection_id: String,
+    pub folder_id: String,
+    pub category: String,
+    pub title: String,
+    pub number: String,
+    pub issue_date: i64,
+    pub expiry: i64,
+    pub notes: String,
+    pub custom_fields: Vec<BridgeDocumentField>,
+    pub file_ids: Vec<String>,
+    pub deleted_at: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BridgeExpiringItem {
+    pub item_type: String,
+    pub item_id: String,
+    pub title: String,
+    pub expiry: i64,
+    pub days_left: i64,
+}
+
+fn to_bridge_document(d: crate::documents::Document) -> BridgeDocument {
+    BridgeDocument {
+        id: d.id,
+        collection_id: d.collection_id,
+        folder_id: d.folder_id.unwrap_or_default(),
+        category: d.category,
+        title: d.title,
+        number: d.number,
+        issue_date: d.issue_date.unwrap_or(0),
+        expiry: d.expiry.unwrap_or(0),
+        notes: d.notes,
+        custom_fields: d
+            .custom_fields
+            .into_iter()
+            .map(|f| BridgeDocumentField { label: f.label, value: f.value })
+            .collect(),
+        file_ids: d.file_ids,
+        deleted_at: d.deleted_at.unwrap_or(0),
+        created_at: d.created_at,
+        updated_at: d.updated_at,
+    }
+}
+
+fn fields_to_core(fields: Vec<BridgeDocumentField>) -> Vec<crate::documents::DocumentField> {
+    fields
+        .into_iter()
+        .map(|f| crate::documents::DocumentField { label: f.label, value: f.value })
+        .collect()
+}
+
+pub fn list_documents(
+    handle: u64,
+    collection_id: String,
+    include_deleted: bool,
+) -> Result<Vec<BridgeDocument>, String> {
+    with_session(handle, |s| s.list_documents(&collection_id, include_deleted))
+        .map(|list| list.into_iter().map(to_bridge_document).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_document(
+    handle: u64,
+    collection_id: String,
+    folder_id: String,
+    category: String,
+    title: String,
+    number: String,
+    issue_date: i64,
+    expiry: i64,
+    notes: String,
+    custom_fields: Vec<BridgeDocumentField>,
+) -> Result<BridgeDocument, String> {
+    with_session(handle, |s| {
+        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        let issue = if issue_date > 0 { Some(issue_date) } else { None };
+        let exp = if expiry > 0 { Some(expiry) } else { None };
+        s.create_document(
+            &collection_id,
+            folder,
+            &category,
+            &title,
+            &number,
+            issue,
+            exp,
+            &notes,
+            &fields_to_core(custom_fields),
+        )
+    })
+    .map(to_bridge_document)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_document(
+    handle: u64,
+    document_id: String,
+    folder_id: String,
+    category: String,
+    title: String,
+    number: String,
+    issue_date: i64,
+    expiry: i64,
+    notes: String,
+    custom_fields: Vec<BridgeDocumentField>,
+) -> Result<BridgeDocument, String> {
+    with_session(handle, |s| {
+        let folder = if folder_id.is_empty() { None } else { Some(folder_id.as_str()) };
+        let issue = if issue_date > 0 { Some(issue_date) } else { None };
+        let exp = if expiry > 0 { Some(expiry) } else { None };
+        s.update_document(
+            &document_id,
+            folder,
+            &category,
+            &title,
+            &number,
+            issue,
+            exp,
+            &notes,
+            &fields_to_core(custom_fields),
+        )
+    })
+    .map(to_bridge_document)
+}
+
+pub fn delete_document(handle: u64, document_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_document(&document_id))
+}
+
+pub fn restore_document(handle: u64, document_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.restore_document(&document_id))
+}
+
+pub fn purge_document(handle: u64, document_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.purge_document(&document_id))
+}
+
+pub fn attach_document_file(handle: u64, document_id: String, file_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.attach_document_file(&document_id, &file_id))
+}
+
+pub fn detach_document_file(handle: u64, document_id: String, file_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.detach_document_file(&document_id, &file_id))
+}
+
+pub fn expiring_items(
+    handle: u64,
+    collection_id: String,
+    within_days: i64,
+) -> Result<Vec<BridgeExpiringItem>, String> {
+    with_session(handle, |s| s.expiring_items(&collection_id, within_days)).map(|list| {
+        list.into_iter()
+            .map(|i| BridgeExpiringItem {
+                item_type: i.item_type,
+                item_id: i.item_id,
+                title: i.title,
+                expiry: i.expiry,
+                days_left: i.days_left,
+            })
+            .collect()
+    })
+}

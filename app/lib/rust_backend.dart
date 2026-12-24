@@ -489,4 +489,129 @@ class RustVaultBackend implements VaultBackend {
       (await rust.listItemTags(handle: _h(handle), collectionId: collectionId))
           .map((t) => ItemTag(itemType: t.itemType, itemId: t.itemId, tagId: t.tagId))
           .toList();
+
+  VaultDocument _document(rust.BridgeDocument d) => VaultDocument(
+        id: d.id,
+        collectionId: d.collectionId,
+        folderId: d.folderId,
+        category: d.category,
+        title: d.title,
+        number: d.number,
+        issueDate: d.issueDate,
+        expiry: d.expiry,
+        notes: d.notes,
+        customFields: d.customFields
+            .map((f) => DocumentField(label: f.label, value: f.value))
+            .toList(),
+        fileIds: d.fileIds,
+        deletedAt: d.deletedAt,
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      );
+
+  List<rust.BridgeDocumentField> _coreFields(List<DocumentField> fields) =>
+      fields.map((f) => rust.BridgeDocumentField(label: f.label, value: f.value)).toList();
+
+
+  @override
+  Future<List<VaultDocument>> listDocuments(
+    int handle,
+    String collectionId, {
+    bool includeDeleted = false,
+  }) async =>
+      (await rust.listDocuments(
+        handle: _h(handle),
+        collectionId: collectionId,
+        includeDeleted: includeDeleted,
+      ))
+          .map(_document)
+          .toList();
+
+  @override
+  Future<VaultDocument> createDocument(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+  }) async =>
+      _document(await rust.createDocument(
+        handle: _h(handle),
+        collectionId: collectionId,
+        folderId: folderId,
+        category: category,
+        title: title,
+        number: number,
+        issueDate: issueDate,
+        expiry: expiry,
+        notes: notes,
+        customFields: _coreFields(customFields),
+      ));
+
+  @override
+  Future<VaultDocument> updateDocument(
+    int handle,
+    String documentId, {
+    required String folderId,
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+  }) async =>
+      _document(await rust.updateDocument(
+        handle: _h(handle),
+        documentId: documentId,
+        folderId: folderId,
+        category: category,
+        title: title,
+        number: number,
+        issueDate: issueDate,
+        expiry: expiry,
+        notes: notes,
+        customFields: _coreFields(customFields),
+      ));
+
+  @override
+  Future<void> deleteDocument(int handle, String documentId) =>
+      rust.deleteDocument(handle: _h(handle), documentId: documentId);
+
+  @override
+  Future<void> restoreDocument(int handle, String documentId) =>
+      rust.restoreDocument(handle: _h(handle), documentId: documentId);
+
+  @override
+  Future<void> purgeDocument(int handle, String documentId) =>
+      rust.purgeDocument(handle: _h(handle), documentId: documentId);
+
+  @override
+  Future<void> attachDocumentFile(int handle, String documentId, String fileId) =>
+      rust.attachDocumentFile(handle: _h(handle), documentId: documentId, fileId: fileId);
+
+  @override
+  Future<void> detachDocumentFile(int handle, String documentId, String fileId) =>
+      rust.detachDocumentFile(handle: _h(handle), documentId: documentId, fileId: fileId);
+
+  @override
+  Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays) async =>
+      (await rust.expiringItems(
+        handle: _h(handle),
+        collectionId: collectionId,
+        withinDays: withinDays,
+      ))
+          .map((i) => ExpiringItem(
+                itemType: i.itemType,
+                itemId: i.itemId,
+                title: i.title,
+                expiry: i.expiry,
+                daysLeft: i.daysLeft,
+              ))
+          .toList();
 }

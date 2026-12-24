@@ -62,6 +62,10 @@ class _VaultShellState extends State<VaultShell> {
         return _notesPage(context);
       case VaultSection.secrets:
         return _secretsPage(context);
+      case VaultSection.documents:
+        return _documentsPage(context);
+      case VaultSection.expiring:
+        return _expiringPage(context);
       case VaultSection.favourites:
         return _favouritesPage(context);
       case VaultSection.deleted:
@@ -526,6 +530,518 @@ class _VaultShellState extends State<VaultShell> {
     );
   }
 
+  // ------------------------------------------------------------ documents
+
+  String _documentQuery = '';
+
+  IconData _documentIcon(String category) {
+    switch (category) {
+      case 'passport':
+        return Icons.menu_book_outlined;
+      case 'id_card':
+        return Icons.badge_outlined;
+      case 'driving_licence':
+        return Icons.directions_car_outlined;
+      case 'certificate':
+        return Icons.workspace_premium_outlined;
+      case 'payment_card':
+        return Icons.credit_card_outlined;
+      case 'financial_document':
+        return Icons.receipt_long_outlined;
+      default:
+        return Icons.description_outlined;
+    }
+  }
+
+  Widget _documentsPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _documentQuery.trim().toLowerCase();
+    final docs = c.documents.where((d) {
+      if (query.isEmpty) return true;
+      return d.title.toLowerCase().contains(query) ||
+          d.number.toLowerCase().contains(query) ||
+          d.notes.toLowerCase().contains(query) ||
+          d.customFields.any((f) =>
+              f.label.toLowerCase().contains(query) || f.value.toLowerCase().contains(query));
+    }).toList();
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Documents', style: theme.textTheme.headlineSmall)),
+              FilledButton.icon(
+                key: const Key('new-document-button'),
+                onPressed: () => _editDocument(context, null),
+                icon: const Icon(Icons.add),
+                label: const Text('New document'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('document-search'),
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Search titles, numbers, notes and custom fields',
+            ),
+            onChanged: (v) => setState(() => _documentQuery = v),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: docs.isEmpty
+                ? Center(child: Text('No documents yet.', style: theme.textTheme.bodyMedium))
+                : ListView.separated(
+                    itemCount: docs.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) => _documentTile(context, docs[i]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _documentTile(BuildContext context, VaultDocument doc) {
+    final tagIds = c.tagsForItem('document', doc.id);
+    final tagNames = {for (final t in c.tags) t.id: t.name};
+    final parts = <String>[
+      documentCategoryLabel(doc.category),
+      if (doc.number.isNotEmpty) 'No. ${doc.number}',
+      if (doc.expiry > 0) 'expires ${_dateLabel(doc.expiry)}',
+      if (doc.fileIds.isNotEmpty) '${doc.fileIds.length} scan${doc.fileIds.length == 1 ? '' : 's'}',
+    ];
+    return ListTile(
+      key: Key('document-${doc.title}'),
+      leading: Icon(_documentIcon(doc.category)),
+      title: Text(doc.title.isEmpty ? 'Untitled document' : doc.title),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(parts.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (tagIds.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: 6,
+                children: [
+                  for (final id in tagIds)
+                    if (tagNames.containsKey(id))
+                      Chip(
+                        label: Text(tagNames[id]!),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      trailing: PopupMenuButton<String>(
+        key: Key('document-menu-${doc.title}'),
+        onSelected: (action) => _documentAction(context, doc, action),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'edit', child: Text('Edit')),
+          PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
+          PopupMenuItem(value: 'delete', child: Text('Delete')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _documentAction(BuildContext context, VaultDocument doc, String action) async {
+    switch (action) {
+      case 'edit':
+        await _editDocument(context, doc);
+        break;
+      case 'favourite':
+        await c.toggleFavourite('document', doc.id);
+        break;
+      case 'delete':
+        await c.deleteDocument(doc.id);
+        break;
+    }
+  }
+
+  String _mimeForScan(String name) {
+    final mime = _mimeFor(name);
+    return mime;
+  }
+
+  Future<void> _editDocument(BuildContext context, VaultDocument? existing) async {
+    final titleCtrl = TextEditingController(text: existing?.title ?? '');
+    final numberCtrl = TextEditingController(text: existing?.number ?? '');
+    final notesCtrl = TextEditingController(text: existing?.notes ?? '');
+    String category = existing?.category ?? 'other';
+    String folderId = existing?.folderId ?? '';
+    int issueDate = existing?.issueDate ?? 0;
+    int expiry = existing?.expiry ?? 0;
+    final fields = List<DocumentField>.from(existing?.customFields ?? const []);
+    final selectedTags = existing == null ? <String>{} : c.tagsForItem('document', existing.id);
+    final knownFiles = {
+      for (final f in c.files) f.id: f.name,
+    };
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(existing == null ? 'New document' : 'Edit document'),
+          content: SizedBox(
+            width: 500,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<String>(
+                    key: const Key('document-category'),
+                    initialValue: category,
+                    decoration: const InputDecoration(labelText: 'Category'),
+                    items: [
+                      for (final cat in documentCategories)
+                        DropdownMenuItem(value: cat, child: Text(documentCategoryLabel(cat))),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => category = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('document-title'),
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(labelText: 'Title'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('document-number'),
+                    controller: numberCtrl,
+                    decoration: const InputDecoration(labelText: 'Document number'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('document-notes'),
+                    controller: notesCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Notes'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(issueDate > 0 ? 'Issued ${_dateLabel(issueDate)}' : 'No issue date'),
+                      ),
+                      TextButton(
+                        key: const Key('document-issue-pick'),
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            firstDate: DateTime(1950),
+                            lastDate: DateTime(2100),
+                            initialDate: issueDate > 0
+                                ? DateTime.fromMillisecondsSinceEpoch(issueDate * 1000)
+                                : DateTime.now(),
+                          );
+                          if (picked != null) {
+                            setState(() => issueDate = picked.millisecondsSinceEpoch ~/ 1000);
+                          }
+                        },
+                        child: const Text('Issue date'),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(expiry > 0 ? 'Expires ${_dateLabel(expiry)}' : 'No expiry date'),
+                      ),
+                      TextButton(
+                        key: const Key('document-expiry-pick'),
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            firstDate: DateTime(1950),
+                            lastDate: DateTime(2100),
+                            initialDate: expiry > 0
+                                ? DateTime.fromMillisecondsSinceEpoch(expiry * 1000)
+                                : DateTime.now(),
+                          );
+                          if (picked != null) {
+                            setState(() => expiry = picked.millisecondsSinceEpoch ~/ 1000);
+                          }
+                        },
+                        child: const Text('Expiry date'),
+                      ),
+                      if (expiry > 0)
+                        TextButton(
+                          onPressed: () => setState(() => expiry = 0),
+                          child: const Text('Clear'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text('Custom fields', style: Theme.of(context).textTheme.labelLarge),
+                  for (var i = 0; i < fields.length; i++) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            key: Key('doc-field-label-$i'),
+                            initialValue: fields[i].label,
+                            decoration: const InputDecoration(labelText: 'Label'),
+                            onChanged: (v) => fields[i] = DocumentField(label: v, value: fields[i].value),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextFormField(
+                            key: Key('doc-field-value-$i'),
+                            initialValue: fields[i].value,
+                            decoration: const InputDecoration(labelText: 'Value'),
+                            onChanged: (v) => fields[i] = DocumentField(label: fields[i].label, value: v),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => setState(() => fields.removeAt(i)),
+                          icon: const Icon(Icons.remove_circle_outline),
+                        ),
+                      ],
+                    ),
+                  ],
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const Key('add-doc-field'),
+                      onPressed: () => setState(() => fields.add(const DocumentField(label: '', value: ''))),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add custom field'),
+                    ),
+                  ),
+                  if (c.folders.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      initialValue: folderId,
+                      decoration: const InputDecoration(labelText: 'Folder'),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('No folder')),
+                        for (final f in c.folders) DropdownMenuItem(value: f.id, child: Text(f.name)),
+                      ],
+                      onChanged: (v) => setState(() => folderId = v ?? ''),
+                    ),
+                  ],
+                  if (c.tags.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final tag in c.tags)
+                          FilterChip(
+                            key: Key('document-tag-${tag.name}'),
+                            label: Text(tag.name),
+                            selected: selectedTags.contains(tag.id),
+                            onSelected: (_) => setState(() {
+                              if (selectedTags.contains(tag.id)) {
+                                selectedTags.remove(tag.id);
+                              } else {
+                                selectedTags.add(tag.id);
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              key: const Key('document-save'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    if (titleCtrl.text.trim().isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('A title is required.')));
+      }
+      return;
+    }
+    final cleanedFields = fields
+        .where((f) => f.label.trim().isNotEmpty || f.value.trim().isNotEmpty)
+        .map((f) => DocumentField(label: f.label.trim(), value: f.value.trim()))
+        .toList();
+
+    VaultDocument? target;
+    if (existing == null) {
+      await c.createDocument(
+        category: category,
+        title: titleCtrl.text.trim(),
+        number: numberCtrl.text.trim(),
+        issueDate: issueDate,
+        expiry: expiry,
+        notes: notesCtrl.text,
+        customFields: cleanedFields,
+        folderId: folderId,
+      );
+      target = c.documents.where((d) => d.title == titleCtrl.text.trim()).lastOrNull;
+    } else {
+      await c.updateDocument(
+        existing.id,
+        folderId: folderId,
+        category: category,
+        title: titleCtrl.text.trim(),
+        number: numberCtrl.text.trim(),
+        issueDate: issueDate,
+        expiry: expiry,
+        notes: notesCtrl.text,
+        customFields: cleanedFields,
+      );
+      target = existing;
+    }
+    if (target != null && c.tags.isNotEmpty) {
+      final current = c.tagsForItem('document', target.id);
+      for (final tag in c.tags) {
+        final want = selectedTags.contains(tag.id);
+        final has = current.contains(tag.id);
+        if (want != has) {
+          await c.toggleItemTag('document', target.id, tag.id);
+        }
+      }
+    }
+    if (target != null && context.mounted) await _manageScans(context, target, knownFiles);
+  }
+
+  Future<void> _manageScans(
+    BuildContext context,
+    VaultDocument doc,
+    Map<String, String> knownFiles,
+  ) async {
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) {
+          final current = c.documents.where((d) => d.id == doc.id).firstOrNull;
+          final files = current?.fileIds ?? const <String>[];
+          return AlertDialog(
+            key: const Key('document-scans-dialog'),
+            title: Text('Scans for "${doc.title}"'),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (files.isEmpty)
+                    const Text('No scans attached yet.')
+                  else
+                    for (final id in files)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.image_outlined),
+                        title: Text(knownFiles[id] ?? 'scan'),
+                        trailing: IconButton(
+                          tooltip: 'Detach',
+                          icon: const Icon(Icons.link_off),
+                          onPressed: () async {
+                            await c.detachDocumentFile(doc.id, id);
+                            setState(() {});
+                          },
+                        ),
+                      ),
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    key: const Key('attach-scan'),
+                    onPressed: () async {
+                      final picked = await openFiles(
+                        acceptedTypeGroups: const [XTypeGroup(label: 'All files')],
+                      );
+                      for (final file in picked) {
+                        final bytes = await file.readAsBytes();
+                        final imported = await c.importFile(file.name, _mimeForScan(file.name), bytes);
+                        if (imported != null) {
+                          await c.attachDocumentFile(doc.id, imported.id);
+                        }
+                      }
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.attach_file),
+                    label: const Text('Attach scan'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _expiringPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final items = c.expiringItems;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Expiring soon', style: theme.textTheme.headlineSmall),
+          const SizedBox(height: 4),
+          Text('Documents and secrets expiring or overdue within 30 days.', style: theme.textTheme.bodySmall),
+          const SizedBox(height: 16),
+          Expanded(
+            child: items.isEmpty
+                ? Center(
+                    child: Text('Nothing expiring in the next 30 days.', style: theme.textTheme.bodyMedium),
+                  )
+                : ListView.separated(
+                    itemCount: items.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) {
+                      final item = items[i];
+                      final overdue = item.daysLeft < 0;
+                      final label = overdue
+                          ? 'Overdue by ${-item.daysLeft} day${item.daysLeft == -1 ? '' : 's'}'
+                          : item.daysLeft == 0
+                              ? 'Expires today'
+                              : 'In ${item.daysLeft} day${item.daysLeft == 1 ? '' : 's'}';
+                      return ListTile(
+                        key: Key('expiring-${item.itemType}-${item.title}'),
+                        leading: Icon(
+                          item.itemType == 'document' ? Icons.badge_outlined : Icons.key_outlined,
+                        ),
+                        title: Text(item.title),
+                        subtitle: Text(
+                          '${item.itemType == 'document' ? 'Document' : 'Secret'} · expires ${_dateLabel(item.expiry)}',
+                        ),
+                        trailing: Chip(
+                          label: Text(label),
+                          backgroundColor: overdue
+                              ? theme.colorScheme.errorContainer
+                              : (item.daysLeft <= 7 ? theme.colorScheme.tertiaryContainer : null),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // -------------------------------------------------------------- secrets
 
   String _secretQuery = '';
@@ -963,6 +1479,7 @@ class _VaultShellState extends State<VaultShell> {
       for (final f in c.files) 'file:${f.id}': f.name,
       for (final n in c.notes) 'note:${n.id}': n.title,
       for (final s in c.secrets) 'secret:${s.id}': s.title,
+      for (final d in c.documents) 'document:${d.id}': d.title,
     };
     final entries = c.favourites
         .where((f) => titles.containsKey('${f.itemType}:${f.itemId}'))
@@ -1000,7 +1517,10 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _deletedPage(BuildContext context) {
     final theme = Theme.of(context);
-    final isEmpty = c.deletedFiles.isEmpty && c.deletedNotes.isEmpty && c.deletedSecrets.isEmpty;
+    final isEmpty = c.deletedFiles.isEmpty &&
+        c.deletedNotes.isEmpty &&
+        c.deletedSecrets.isEmpty &&
+        c.deletedDocuments.isEmpty;
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -1047,6 +1567,25 @@ class _VaultShellState extends State<VaultShell> {
                                 tooltip: 'Delete forever',
                                 icon: const Icon(Icons.delete_forever_outlined),
                                 onPressed: () => c.purgeNote(note.id),
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (final doc in c.deletedDocuments)
+                        ListTile(
+                          leading: const Icon(Icons.description_outlined),
+                          title: Text(doc.title),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextButton(
+                                onPressed: () => c.restoreDocument(doc.id),
+                                child: const Text('Restore'),
+                              ),
+                              IconButton(
+                                tooltip: 'Delete forever',
+                                icon: const Icon(Icons.delete_forever_outlined),
+                                onPressed: () => c.purgeDocument(doc.id),
                               ),
                             ],
                           ),
@@ -1522,14 +2061,23 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
           const Divider(height: 24),
-          _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
-          _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
-          _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
-          _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
-          _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
-          _navItem(context, VaultSection.search, Icons.search, 'Search'),
-          const Spacer(),
-          _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
+                _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
+                _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
+                _navItem(context, VaultSection.documents, Icons.badge_outlined, 'Documents'),
+                _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
+                _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
+                _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
+                _navItem(context, VaultSection.search, Icons.search, 'Search'),
+                const SizedBox(height: 8),
+                _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
+              ],
+            ),
+          ),
         ],
           ),
         ),

@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../backend.dart';
 import '../models.dart';
 
-enum VaultSection { files, notes, secrets, favourites, deleted, search, settings }
+enum VaultSection { files, notes, documents, secrets, expiring, favourites, deleted, search, settings }
 
 enum ItemViewMode { list, grid }
 
@@ -44,6 +44,9 @@ class VaultController extends ChangeNotifier {
   List<VaultSecret> _secrets = [];
   List<VaultSecret> _deletedSecrets = [];
   List<ItemTag> _itemTags = [];
+  List<VaultDocument> _documents = [];
+  List<VaultDocument> _deletedDocuments = [];
+  List<ExpiringItem> _expiringItems = [];
   List<SearchResult> _searchHits = [];
   StorageUsage? _usage;
 
@@ -78,6 +81,9 @@ class VaultController extends ChangeNotifier {
   List<VaultSecret> get secrets => _secrets;
   List<VaultSecret> get deletedSecrets => _deletedSecrets;
   List<ItemTag> get itemTags => _itemTags;
+  List<VaultDocument> get documents => _documents;
+  List<VaultDocument> get deletedDocuments => _deletedDocuments;
+  List<ExpiringItem> get expiringItems => _expiringItems;
 
   Set<String> tagsForItem(String itemType, String itemId) => _itemTags
       .where((t) => t.itemType == itemType && t.itemId == itemId)
@@ -257,7 +263,9 @@ class VaultController extends ChangeNotifier {
     _secrets = await backend.listSecrets(handle, collection.id);
     _deletedSecrets = await backend.listSecrets(handle, collection.id, includeDeleted: true).then((all) => all.where((s) => s.isDeleted).toList());
     _itemTags = await backend.listItemTags(handle, collection.id);
-    _favourites = await backend.listFavourites(handle, collection.id);
+    _documents = await backend.listDocuments(handle, collection.id);
+    _deletedDocuments = await backend.listDocuments(handle, collection.id, includeDeleted: true).then((all) => all.where((d) => d.isDeleted).toList());
+    _expiringItems = await backend.expiringItems(handle, collection.id, 30);
     _tags = await backend.listTags(handle, collection.id);
     _noteTags = await backend.listNoteTags(handle, collection.id);
     _usage = await backend.storageUsage(handle, collection.id);
@@ -280,11 +288,98 @@ class VaultController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> importFile(String name, String mimeType, Uint8List data) async {
+  Future<VaultFile?> importFile(String name, String mimeType, Uint8List data) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return null;
+    final file = await backend.importFile(handle, collection.id, name, mimeType, data);
+    await _loadCurrent();
+    notifyListeners();
+    return file;
+  }
+
+  Future<void> createDocument({
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+    String folderId = '',
+  }) async {
     final handle = _handle;
     final collection = _current;
     if (handle == null || collection == null) return;
-    await backend.importFile(handle, collection.id, name, mimeType, data);
+    await backend.createDocument(
+      handle,
+      collection.id,
+      folderId: folderId,
+      category: category,
+      title: title,
+      number: number,
+      issueDate: issueDate,
+      expiry: expiry,
+      notes: notes,
+      customFields: customFields,
+    );
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> updateDocument(
+    String documentId, {
+    required String folderId,
+    required String category,
+    required String title,
+    required String number,
+    required int issueDate,
+    required int expiry,
+    required String notes,
+    required List<DocumentField> customFields,
+  }) async {
+    await backend.updateDocument(
+      _handle!,
+      documentId,
+      folderId: folderId,
+      category: category,
+      title: title,
+      number: number,
+      issueDate: issueDate,
+      expiry: expiry,
+      notes: notes,
+      customFields: customFields,
+    );
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> deleteDocument(String documentId) async {
+    await backend.deleteDocument(_handle!, documentId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> restoreDocument(String documentId) async {
+    await backend.restoreDocument(_handle!, documentId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> purgeDocument(String documentId) async {
+    await backend.purgeDocument(_handle!, documentId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> attachDocumentFile(String documentId, String fileId) async {
+    await backend.attachDocumentFile(_handle!, documentId, fileId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> detachDocumentFile(String documentId, String fileId) async {
+    await backend.detachDocumentFile(_handle!, documentId, fileId);
     await _loadCurrent();
     notifyListeners();
   }
