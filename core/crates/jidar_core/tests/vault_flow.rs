@@ -224,3 +224,34 @@ fn vault_not_found_is_reported() {
     let vault = Vault::new(dir.join("nope"));
     assert!(matches!(vault.unlock("x"), Err(JidarError::VaultNotFound(_))));
 }
+
+#[test]
+fn tags_attach_to_notes_and_filter_pairs() {
+    let (vault, _phrase, _dir) = create_vault("tags");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let work = session.create_collection("Work", "briefcase", "#222222", 0).unwrap();
+
+    let urgent = session.create_tag(&work.id, "urgent", "#C2453D").unwrap();
+    let ideas = session.create_tag(&work.id, "ideas", "#3C8FA8").unwrap();
+    let tags = session.list_tags(&work.id).unwrap();
+    assert_eq!(tags.len(), 2);
+    assert_eq!(tags[0].name, "urgent");
+
+    let a = session.create_note(&work.id, "A", "first").unwrap();
+    let b = session.create_note(&work.id, "B", "second").unwrap();
+    session.add_note_tag(&a.id, &urgent.id).unwrap();
+    session.add_note_tag(&a.id, &ideas.id).unwrap();
+    session.add_note_tag(&b.id, &urgent.id).unwrap();
+
+    let mut pairs = session.list_note_tags(&work.id).unwrap();
+    pairs.sort();
+    assert_eq!(pairs.len(), 3);
+
+    session.remove_note_tag(&a.id, &urgent.id).unwrap();
+    assert_eq!(session.list_note_tags(&work.id).unwrap().len(), 2);
+
+    session.delete_tag(&ideas.id).unwrap();
+    // Deleting a tag cascades its item_tags rows.
+    assert_eq!(session.list_note_tags(&work.id).unwrap().len(), 1);
+    assert!(session.delete_tag(&ideas.id).is_err());
+}

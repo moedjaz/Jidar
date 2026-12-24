@@ -39,9 +39,14 @@ dependencies:
   path_provider: ^2.1.7
   file_selector: ^1.1.0
   desktop_drop: ^0.8.4
+  pdfrx: ^3.8.2
+  jidar_core:
+    path: rust_builder
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to

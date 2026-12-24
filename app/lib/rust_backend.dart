@@ -289,4 +289,93 @@ class RustVaultBackend implements VaultBackend {
       (await rust.listFavourites(handle: _h(handle), collectionId: collectionId))
           .map((f) => Favourite(itemType: f.itemType, itemId: f.itemId))
           .toList();
+
+  @override
+  Future<List<VaultTag>> listTags(int handle, String collectionId) async =>
+      (await rust.listTags(handle: _h(handle), collectionId: collectionId))
+          .map((t) => VaultTag(
+                id: t.id,
+                collectionId: t.collectionId,
+                name: t.name,
+                colour: t.colour,
+              ))
+          .toList();
+
+  @override
+  Future<VaultTag> createTag(int handle, String collectionId, String name, String colour) async {
+    final t = await rust.createTag(
+      handle: _h(handle),
+      collectionId: collectionId,
+      name: name,
+      colour: colour,
+    );
+    return VaultTag(id: t.id, collectionId: t.collectionId, name: t.name, colour: t.colour);
+  }
+
+  @override
+  Future<void> deleteTag(int handle, String tagId) =>
+      rust.deleteTag(handle: _h(handle), tagId: tagId);
+
+  @override
+  Future<void> addNoteTag(int handle, String noteId, String tagId) =>
+      rust.addNoteTag(handle: _h(handle), noteId: noteId, tagId: tagId);
+
+  @override
+  Future<void> removeNoteTag(int handle, String noteId, String tagId) =>
+      rust.removeNoteTag(handle: _h(handle), noteId: noteId, tagId: tagId);
+
+  @override
+  Future<List<NoteTag>> listNoteTags(int handle, String collectionId) async =>
+      (await rust.listNoteTags(handle: _h(handle), collectionId: collectionId))
+          .map((nt) => NoteTag(noteId: nt.noteId, tagId: nt.tagId))
+          .toList();
+
+  @override
+  Future<BackupInfo> createBackup(int handle, String destination) async {
+    final info = await rust.createBackup(handle: _h(handle), destination: destination);
+    return BackupInfo(
+      destination: info.destination,
+      bytes: info.bytes,
+      entryCount: info.entryCount,
+    );
+  }
+
+  @override
+  Future<BackupSummary> verifyBackup(String path, String passphrase) async {
+    final s = await rust.verifyBackup(path: path, passphrase: passphrase);
+    return _summary(s);
+  }
+
+  @override
+  Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase) async {
+    final s = await rust.verifyBackupWithRecovery(path: path, phrase: phrase);
+    return _summary(s);
+  }
+
+  @override
+  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase) async {
+    final s = await rust.restoreBackup(path: path, destination: destination, passphrase: passphrase);
+    return _summary(s);
+  }
+
+  @override
+  Future<BackupSummary> restoreBackupWithRecovery(
+    String path,
+    String destination,
+    String phrase,
+  ) async {
+    final s = await rust.restoreBackupWithRecovery(
+      path: path,
+      destination: destination,
+      phrase: phrase,
+    );
+    return _summary(s);
+  }
+
+  BackupSummary _summary(rust.BridgeBackupSummary s) => BackupSummary(
+        vaultId: s.vaultId,
+        createdAt: s.createdAt,
+        entryCount: s.entryCount,
+        backupBytes: s.backupBytes,
+      );
 }

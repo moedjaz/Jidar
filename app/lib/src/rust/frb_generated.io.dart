@@ -28,6 +28,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  BridgeBackupInfo dco_decode_bridge_backup_info(dynamic raw);
+
+  @protected
+  BridgeBackupSummary dco_decode_bridge_backup_summary(dynamic raw);
+
+  @protected
   BridgeCollection dco_decode_bridge_collection(dynamic raw);
 
   @protected
@@ -43,10 +49,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeNote dco_decode_bridge_note(dynamic raw);
 
   @protected
+  BridgeNoteTag dco_decode_bridge_note_tag(dynamic raw);
+
+  @protected
   BridgeSearchHit dco_decode_bridge_search_hit(dynamic raw);
 
   @protected
   BridgeStorageUsage dco_decode_bridge_storage_usage(dynamic raw);
+
+  @protected
+  BridgeTag dco_decode_bridge_tag(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
@@ -67,7 +79,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BridgeNote> dco_decode_list_bridge_note(dynamic raw);
 
   @protected
+  List<BridgeNoteTag> dco_decode_list_bridge_note_tag(dynamic raw);
+
+  @protected
   List<BridgeSearchHit> dco_decode_list_bridge_search_hit(dynamic raw);
+
+  @protected
+  List<BridgeTag> dco_decode_list_bridge_tag(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
@@ -91,6 +109,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  BridgeBackupInfo sse_decode_bridge_backup_info(SseDeserializer deserializer);
+
+  @protected
+  BridgeBackupSummary sse_decode_bridge_backup_summary(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BridgeCollection sse_decode_bridge_collection(SseDeserializer deserializer);
 
   @protected
@@ -106,12 +132,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeNote sse_decode_bridge_note(SseDeserializer deserializer);
 
   @protected
+  BridgeNoteTag sse_decode_bridge_note_tag(SseDeserializer deserializer);
+
+  @protected
   BridgeSearchHit sse_decode_bridge_search_hit(SseDeserializer deserializer);
 
   @protected
   BridgeStorageUsage sse_decode_bridge_storage_usage(
     SseDeserializer deserializer,
   );
+
+  @protected
+  BridgeTag sse_decode_bridge_tag(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
@@ -138,9 +170,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<BridgeNote> sse_decode_list_bridge_note(SseDeserializer deserializer);
 
   @protected
+  List<BridgeNoteTag> sse_decode_list_bridge_note_tag(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<BridgeSearchHit> sse_decode_list_bridge_search_hit(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<BridgeTag> sse_decode_list_bridge_tag(SseDeserializer deserializer);
 
   @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
@@ -167,6 +207,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bridge_backup_info(
+    BridgeBackupInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bridge_backup_summary(
+    BridgeBackupSummary self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bridge_collection(
     BridgeCollection self,
     SseSerializer serializer,
@@ -188,6 +240,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bridge_note(BridgeNote self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bridge_note_tag(BridgeNoteTag self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bridge_search_hit(
     BridgeSearchHit self,
     SseSerializer serializer,
@@ -198,6 +253,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     BridgeStorageUsage self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_bridge_tag(BridgeTag self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
@@ -233,8 +291,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_bridge_note_tag(
+    List<BridgeNoteTag> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_bridge_search_hit(
     List<BridgeSearchHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bridge_tag(
+    List<BridgeTag> self,
     SseSerializer serializer,
   );
 

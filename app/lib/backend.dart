@@ -4,7 +4,7 @@ import 'models.dart';
 
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
-abstract class VaultBackend {
+abstract class VaultBackend implements VaultBackupBackend, VaultTagBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -65,4 +65,24 @@ abstract class VaultBackend {
   Future<void> addFavourite(int handle, String collectionId, String itemType, String itemId);
   Future<void> removeFavourite(int handle, String itemType, String itemId);
   Future<List<Favourite>> listFavourites(int handle, String collectionId);
+}
+
+/// Backup, restore and verify operations. These work on a backup file and the
+/// vault passphrase or recovery phrase, so they do not need an open session.
+abstract class VaultBackupBackend {
+  Future<BackupInfo> createBackup(int handle, String destination);
+  Future<BackupSummary> verifyBackup(String path, String passphrase);
+  Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase);
+  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase);
+  Future<BackupSummary> restoreBackupWithRecovery(String path, String destination, String phrase);
+}
+
+/// Tag operations for notes.
+abstract class VaultTagBackend {
+  Future<List<VaultTag>> listTags(int handle, String collectionId);
+  Future<VaultTag> createTag(int handle, String collectionId, String name, String colour);
+  Future<void> deleteTag(int handle, String tagId);
+  Future<void> addNoteTag(int handle, String noteId, String tagId);
+  Future<void> removeNoteTag(int handle, String noteId, String tagId);
+  Future<List<NoteTag>> listNoteTags(int handle, String collectionId);
 }

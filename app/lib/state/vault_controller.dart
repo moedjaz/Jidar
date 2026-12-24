@@ -39,6 +39,8 @@ class VaultController extends ChangeNotifier {
   List<VaultFile> _deletedFiles = [];
   List<VaultFolder> _folders = [];
   List<Favourite> _favourites = [];
+  List<VaultTag> _tags = [];
+  List<NoteTag> _noteTags = [];
   List<SearchResult> _searchHits = [];
   StorageUsage? _usage;
 
@@ -64,6 +66,11 @@ class VaultController extends ChangeNotifier {
   List<VaultNote> get deletedNotes => _deletedNotes;
   List<VaultFolder> get folders => _folders;
   List<Favourite> get favourites => _favourites;
+  List<VaultTag> get tags => _tags;
+  List<NoteTag> get noteTags => _noteTags;
+
+  Set<String> tagsForNote(String noteId) =>
+      _noteTags.where((nt) => nt.noteId == noteId).map((nt) => nt.tagId).toSet();
   List<SearchResult> get searchHits => _searchHits;
   StorageUsage? get usage => _usage;
   VaultSection get section => _section;
@@ -234,6 +241,8 @@ class VaultController extends ChangeNotifier {
         .then((all) => all.where((n) => n.isDeleted).toList());
     _folders = await backend.listFolders(handle, collection.id);
     _favourites = await backend.listFavourites(handle, collection.id);
+    _tags = await backend.listTags(handle, collection.id);
+    _noteTags = await backend.listNoteTags(handle, collection.id);
     _usage = await backend.storageUsage(handle, collection.id);
   }
 
@@ -324,6 +333,76 @@ class VaultController extends ChangeNotifier {
     await _loadCurrent();
     notifyListeners();
   }
+
+  Future<void> createTag(String name, String colour) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return;
+    await backend.createTag(handle, collection.id, name, colour);
+    _tags = await backend.listTags(handle, collection.id);
+    notifyListeners();
+  }
+
+  Future<void> deleteTag(String tagId) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return;
+    await backend.deleteTag(handle, tagId);
+    _tags = await backend.listTags(handle, collection.id);
+    _noteTags = await backend.listNoteTags(handle, collection.id);
+    notifyListeners();
+  }
+
+  Future<void> toggleNoteTag(String noteId, String tagId) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return;
+    final attached = tagsForNote(noteId).contains(tagId);
+    if (attached) {
+      await backend.removeNoteTag(handle, noteId, tagId);
+    } else {
+      await backend.addNoteTag(handle, noteId, tagId);
+    }
+    _noteTags = await backend.listNoteTags(handle, collection.id);
+    notifyListeners();
+  }
+
+  Future<void> renameFolder(String folderId, String name) async {
+    await backend.renameFolder(_handle!, folderId, name);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> deleteFolder(String folderId) async {
+    await backend.deleteFolder(_handle!, folderId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> moveFile(String fileId, String folderId) async {
+    await backend.moveFile(_handle!, fileId, folderId);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<BackupInfo> createBackup(String destination) =>
+      backend.createBackup(_handle!, destination);
+
+  Future<BackupSummary> verifyBackup(String path, String passphrase) =>
+      backend.verifyBackup(path, passphrase);
+
+  Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase) =>
+      backend.verifyBackupWithRecovery(path, phrase);
+
+  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase) =>
+      backend.restoreBackup(path, destination, passphrase);
+
+  Future<BackupSummary> restoreBackupWithRecovery(
+    String path,
+    String destination,
+    String phrase,
+  ) =>
+      backend.restoreBackupWithRecovery(path, destination, phrase);
 
   Future<void> restoreNote(String noteId) async {
     await backend.restoreNote(_handle!, noteId);

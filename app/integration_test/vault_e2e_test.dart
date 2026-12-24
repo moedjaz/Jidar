@@ -1,0 +1,131 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:jidar/main.dart';
+import 'package:jidar/rust_backend.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// End-to-end test against the real Rust core on Windows.
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('onboarding, unlock, collections, files, notes, backup and restore', (tester) async {
+    await RustLib.init();
+    final tmp = Directory.systemTemp.createTempSync('jidar-e2e-');
+    final vaultPath = '${tmp.path}${Platform.pathSeparator}vault';
+    const passphrase = 'jidar-e2e-passphrase';
+
+    await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+    await tester.pumpAndSettle();
+    const settle = Duration(minutes: 2);
+
+    // Onboarding: passphrase.
+    await tester.enterText(find.byKey(const Key('passphrase-field')), passphrase);
+    await tester.enterText(find.byKey(const Key('confirm-field')), passphrase);
+    await tester.tap(find.byKey(const Key('continue-button')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
+
+    // Recovery phrase: read the 24 words from the chips.
+    expect(find.text('Your 24-word recovery phrase'), findsOneWidget);
+    final words = <String>[];
+    for (final widget in tester.widgetList<Text>(find.byType(Text))) {
+      final data = widget.data;
+      if (data == null) continue;
+      final match = RegExp(r'^\d+\. ([a-z]+)$').firstMatch(data);
+      if (match != null) words.add(match.group(1)!);
+    }
+    expect(words.length, 24);
+
+    await tester.ensureVisible(find.byKey(const Key('saved-checkbox')));
+    await tester.tap(find.byKey(const Key('saved-checkbox')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('phrase-continue')));
+    await tester.tap(find.byKey(const Key('phrase-continue')));
+    await tester.pumpAndSettle();
+
+    // Word verification.
+    final labels = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data)
+        .whereType<String>()
+        .where((s) => s.startsWith('Word #'))
+        .toList();
+    expect(labels.length, 3);
+    for (final label in labels) {
+      final index = int.parse(label.replaceAll('Word #', ''));
+      await tester.ensureVisible(find.byKey(Key('verify-option-$index-${words[index - 1]}')));
+      await tester.tap(find.byKey(Key('verify-option-$index-${words[index - 1]}')));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(find.byKey(const Key('finish-onboarding')));
+    await tester.tap(find.byKey(const Key('finish-onboarding')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
+
+    expect(find.text('Collections'), findsOneWidget);
+
+    // Create a collection through the sidebar.
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Learning');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
+    expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
+
+    // Lock, then unlock again with the passphrase.
+    await tester.tap(find.byTooltip('Lock vault'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unlock your vault'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 200), EnginePhase.sendSemanticsUpdate, settle);
+    expect(find.text('Collections'), findsOneWidget);
+    expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
+
+    // Files, notes, tags and backups directly through the bridge.
+    final backend = RustVaultBackend();
+    final handle = await backend.unlock(vaultPath, passphrase);
+    final collections = await backend.listCollections(handle);
+    expect(collections.length, 1);
+    final collection = collections.first;
+
+    final data = List<int>.generate(2 * 1024 * 1024 + 17, (i) => i % 251);
+    final file = await backend.importFile(
+      handle,
+      collection.id,
+      'payload.bin',
+      'application/octet-stream',
+      Uint8List.fromList(data),
+    );
+    final read = await backend.readFile(handle, file.id);
+    expect(read.length, data.length);
+    expect(read[12345], data[12345]);
+
+    final note = await backend.createNote(handle, collection.id, 'First note', 'secret body');
+    final tag = await backend.createTag(handle, collection.id, 'urgent', '#C2453D');
+    await backend.addNoteTag(handle, note.id, tag.id);
+    final pairs = await backend.listNoteTags(handle, collection.id);
+    expect(pairs.single.tagId, tag.id);
+    await backend.updateNote(handle, note.id, 'First note', 'updated body');
+
+    final backupPath = '${tmp.path}${Platform.pathSeparator}backup.jbkp';
+    final info = await backend.createBackup(handle, backupPath);
+    expect(info.entryCount, greaterThanOrEqualTo(4));
+    final summary = await backend.verifyBackup(backupPath, passphrase);
+    expect(summary.entryCount, info.entryCount);
+
+    final restoredPath = '${tmp.path}${Platform.pathSeparator}restored';
+    await backend.restoreBackup(backupPath, restoredPath, passphrase);
+    await backend.lock(handle);
+
+    final restoredHandle = await backend.unlock(restoredPath, passphrase);
+    final restoredFiles = await backend.listFiles(restoredHandle, collection.id);
+    expect(restoredFiles.single.name, 'payload.bin');
+    final restoredBytes = await backend.readFile(restoredHandle, restoredFiles.single.id);
+    expect(restoredBytes.length, data.length);
+    final restoredNotes = await backend.listNotes(restoredHandle, collection.id);
+    expect(restoredNotes.single.body, 'updated body');
+    await backend.lock(restoredHandle);
+  });
+}

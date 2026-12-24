@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdfrx/pdfrx.dart';
 
 import '../models.dart';
 import '../state/vault_controller.dart';
@@ -20,6 +22,7 @@ class VaultShell extends StatefulWidget {
 
 class _VaultShellState extends State<VaultShell> {
   String _folderFilter = '';
+  String _tagFilter = '';
   bool _dragging = false;
 
   VaultController get c => widget.controller;
@@ -124,10 +127,24 @@ class _VaultShellState extends State<VaultShell> {
                   onSelected: (_) => setState(() => _folderFilter = ''),
                 ),
                 for (final folder in c.folders)
-                  ChoiceChip(
-                    label: Text(folder.name),
-                    selected: _folderFilter == folder.id,
-                    onSelected: (_) => setState(() => _folderFilter = folder.id),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ChoiceChip(
+                        label: Text(folder.name),
+                        selected: _folderFilter == folder.id,
+                        onSelected: (_) => setState(() => _folderFilter = folder.id),
+                      ),
+                      PopupMenuButton<String>(
+                        key: Key('folder-menu-${folder.name}'),
+                        tooltip: 'Folder actions',
+                        onSelected: (action) => _folderAction(context, folder, action),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'rename', child: Text('Rename')),
+                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        ],
+                      ),
+                    ],
                   ),
                 ActionChip(
                   avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
@@ -211,6 +228,43 @@ class _VaultShellState extends State<VaultShell> {
     await c.createFolder(name.trim());
   }
 
+  Future<void> _folderAction(BuildContext context, VaultFolder folder, String action) async {
+    if (action == 'rename') {
+      final name = await _promptText(
+        context,
+        title: 'Rename folder',
+        label: 'Folder name',
+        initial: folder.name,
+      );
+      if (name != null && name.trim().isNotEmpty) await c.renameFolder(folder.id, name.trim());
+    } else if (action == 'delete') {
+      if (_folderFilter == folder.id) setState(() => _folderFilter = '');
+      await c.deleteFolder(folder.id);
+    }
+  }
+
+  Future<void> _moveFileInto(BuildContext context, VaultFile file) async {
+    final folderId = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Move "${file.name}"'),
+        children: [
+          SimpleDialogOption(
+            key: const Key('move-to-root'),
+            onPressed: () => Navigator.of(context).pop(''),
+            child: const Text('Collection root'),
+          ),
+          for (final folder in c.folders)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(folder.id),
+              child: Text(folder.name),
+            ),
+        ],
+      ),
+    );
+    if (folderId != null) await c.moveFile(file.id, folderId);
+  }
+
   Widget _fileTile(BuildContext context, VaultFile file) {
     return ListTile(
       leading: Icon(_iconFor(file)),
@@ -222,6 +276,7 @@ class _VaultShellState extends State<VaultShell> {
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'preview', child: Text('Preview')),
           PopupMenuItem(value: 'rename', child: Text('Rename')),
+          PopupMenuItem(value: 'move', child: Text('Move to…')),
           PopupMenuItem(value: 'export', child: Text('Export')),
           PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
           PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -271,6 +326,9 @@ class _VaultShellState extends State<VaultShell> {
       case 'rename':
         final name = await _promptText(context, title: 'Rename file', initial: file.name);
         if (name != null && name.trim().isNotEmpty) await c.renameFile(file.id, name.trim());
+        break;
+      case 'move':
+        await _moveFileInto(context, file);
         break;
       case 'export':
         final location = await getSaveLocation(suggestedName: file.name);
@@ -332,9 +390,7 @@ class _VaultShellState extends State<VaultShell> {
       return SingleChildScrollView(child: SelectableText(text));
     }
     if (file.mimeType == 'application/pdf') {
-      return const Center(
-        child: Text('PDF preview is not available in this build. Export the file to view it.'),
-      );
+      return PdfViewer.data(bytes, sourceName: file.name);
     }
     return Center(child: Text('No preview available (${formatBytes(bytes.length)}).'));
   }
@@ -343,6 +399,10 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _notesPage(BuildContext context) {
     final theme = Theme.of(context);
+    final notes = _tagFilter.isEmpty
+        ? c.notes
+        : c.notes.where((n) => c.tagsForNote(n.id).contains(_tagFilter)).toList();
+    final tagNames = {for (final t in c.tags) t.id: t.name};
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -360,21 +420,69 @@ class _VaultShellState extends State<VaultShell> {
             ],
           ),
           const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                key: const Key('tag-filter-all'),
+                label: const Text('All'),
+                selected: _tagFilter.isEmpty,
+                onSelected: (_) => setState(() => _tagFilter = ''),
+              ),
+              for (final tag in c.tags)
+                InputChip(
+                  key: Key('tag-filter-${tag.name}'),
+                  label: Text(tag.name),
+                  selected: _tagFilter == tag.id,
+                  onSelected: (_) => setState(() => _tagFilter = tag.id),
+                  onDeleted: () async {
+                    if (_tagFilter == tag.id) setState(() => _tagFilter = '');
+                    await c.deleteTag(tag.id);
+                  },
+                ),
+              ActionChip(
+                key: const Key('new-tag-button'),
+                avatar: const Icon(Icons.sell_outlined, size: 18),
+                label: const Text('New tag'),
+                onPressed: () => _createTag(context),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Expanded(
-            child: c.notes.isEmpty
+            child: notes.isEmpty
                 ? Center(child: Text('No notes yet.', style: theme.textTheme.bodyMedium))
                 : ListView.separated(
-                    itemCount: c.notes.length,
+                    itemCount: notes.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, i) {
-                      final note = c.notes[i];
+                      final note = notes[i];
+                      final tagIds = c.tagsForNote(note.id);
                       return ListTile(
                         leading: const Icon(Icons.sticky_note_2_outlined),
                         title: Text(note.title.isEmpty ? 'Untitled note' : note.title),
-                        subtitle: Text(
-                          note.body,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(note.body, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            if (tagIds.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Wrap(
+                                  spacing: 6,
+                                  children: [
+                                    for (final id in tagIds)
+                                      if (tagNames.containsKey(id))
+                                        Chip(
+                                          label: Text(tagNames[id]!),
+                                          visualDensity: VisualDensity.compact,
+                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ),
                         onTap: () => _editNote(context, note),
                         trailing: Row(
@@ -399,6 +507,13 @@ class _VaultShellState extends State<VaultShell> {
         ],
       ),
     );
+  }
+
+  Future<void> _createTag(BuildContext context) async {
+    final name = await _promptText(context, title: 'New tag', label: 'Tag name');
+    if (name == null || name.trim().isEmpty) return;
+    final colour = jidarColours[c.tags.length % jidarColours.length];
+    await c.createTag(name.trim(), colour);
   }
 
   Future<void> _editNote(BuildContext context, VaultNote note) async {
@@ -592,6 +707,29 @@ class _VaultShellState extends State<VaultShell> {
             onTap: () => _changePassphrase(context),
           ),
           const SizedBox(height: 12),
+          Text('Backup', style: theme.textTheme.titleMedium),
+          ListTile(
+            key: const Key('backup-now'),
+            leading: const Icon(Icons.archive_outlined),
+            title: const Text('Backup now'),
+            subtitle: const Text('Write one encrypted backup file to any location'),
+            onTap: () => _backupNow(context),
+          ),
+          ListTile(
+            key: const Key('verify-backup'),
+            leading: const Icon(Icons.verified_outlined),
+            title: const Text('Verify backup'),
+            subtitle: const Text('Check every hash without restoring'),
+            onTap: () => _verifyBackup(context),
+          ),
+          ListTile(
+            key: const Key('restore-backup'),
+            leading: const Icon(Icons.settings_backup_restore),
+            title: const Text('Restore from backup'),
+            subtitle: const Text('Restore into an empty folder'),
+            onTap: () => _restoreBackup(context),
+          ),
+          const SizedBox(height: 12),
           Text('Appearance', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           SegmentedButton<ThemeMode>(
@@ -623,6 +761,151 @@ class _VaultShellState extends State<VaultShell> {
         ],
       ),
     );
+  }
+
+  Future<void> _backupNow(BuildContext context) async {
+    final now = DateTime.now();
+    final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    final location = await getSaveLocation(
+      suggestedName: 'jidar-backup-$stamp.jbkp',
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
+      ],
+    );
+    if (location == null) return;
+    try {
+      final info = await c.createBackup(location.path);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Backup written: ${info.entryCount} entries (${formatBytes(info.bytes)}) → ${info.destination}',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Backup failed: $e')));
+      }
+    }
+  }
+
+  Future<String?> _promptSecret(
+    BuildContext context, {
+    required String title,
+    String label = 'Vault passphrase',
+  }) async {
+    final field = TextEditingController();
+    bool recovery = false;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('secret-field'),
+                controller: field,
+                obscureText: !recovery,
+                autofocus: true,
+                maxLines: recovery ? 3 : 1,
+                decoration: InputDecoration(
+                  labelText: recovery ? '24-word recovery phrase' : label,
+                ),
+              ),
+              CheckboxListTile(
+                key: const Key('use-recovery-checkbox'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: recovery,
+                onChanged: (v) => setState(() => recovery = v ?? false),
+                title: const Text('Use recovery phrase instead'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+            FilledButton(
+              key: const Key('secret-submit'),
+              onPressed: () => Navigator.of(context).pop('${recovery ? 'r:' : 'p:'}${field.text}'),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return value;
+  }
+
+  Future<XFile?> _pickBackup(BuildContext context) async {
+    return openFile(
+      confirmButtonText: 'Select backup',
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
+      ],
+    );
+  }
+
+  Future<void> _verifyBackup(BuildContext context) async {
+    final file = await _pickBackup(context);
+    if (file == null || !context.mounted) return;
+    final secret = await _promptSecret(context, title: 'Verify backup');
+    if (secret == null) return;
+    try {
+      final summary = (secret.startsWith('r:'))
+          ? await c.verifyBackupWithRecovery(file.path, secret.substring(2).trim())
+          : await c.verifyBackup(file.path, secret.substring(2));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Backup verified: ${summary.entryCount} entries, ${formatBytes(summary.backupBytes)}.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Backup verification failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _restoreBackup(BuildContext context) async {
+    final file = await _pickBackup(context);
+    if (file == null) return;
+    final destinationDir = await getDirectoryPath(confirmButtonText: 'Restore here');
+    if (destinationDir == null || !context.mounted) return;
+    final secret = await _promptSecret(context, title: 'Restore backup');
+    if (secret == null) return;
+    final destination = '$destinationDir${Platform.pathSeparator}jidar-vault';
+    try {
+      final summary = secret.startsWith('r:')
+          ? await c.restoreBackupWithRecovery(
+              file.path,
+              destination,
+              secret.substring(2).trim(),
+            )
+          : await c.restoreBackup(file.path, destination, secret.substring(2));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Restored ${summary.entryCount} entries into $destination. Point Jidar at that folder to open it.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore failed: $e')));
+      }
+    }
   }
 
   Future<void> _changePassphrase(BuildContext context) async {
@@ -926,14 +1209,50 @@ class _NoteEditorState extends State<_NoteEditor> {
   late final TextEditingController _body;
   Timer? _debounce;
   bool _saving = false;
+  late Set<String> _attached;
 
   @override
   void initState() {
     super.initState();
     _title = TextEditingController(text: widget.note.title);
     _body = TextEditingController(text: widget.note.body);
+    _attached = widget.controller.tagsForNote(widget.note.id);
     _title.addListener(_scheduleSave);
     _body.addListener(_scheduleSave);
+  }
+
+  Future<void> _toggleTag(String tagId) async {
+    await widget.controller.toggleNoteTag(widget.note.id, tagId);
+    if (mounted) setState(() => _attached = widget.controller.tagsForNote(widget.note.id));
+  }
+
+  Future<void> _newTag() async {
+    final field = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('New tag'),
+        content: TextField(
+          key: const Key('note-new-tag-field'),
+          controller: field,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Tag name'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(field.text),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.trim().isEmpty) return;
+    final controller = widget.controller;
+    final colour = jidarColours[controller.tags.length % jidarColours.length];
+    await controller.createTag(name.trim(), colour);
+    final created = controller.tags.where((t) => t.name == name.trim()).lastOrNull;
+    if (created != null) await _toggleTag(created.id);
   }
 
   void _scheduleSave() {
@@ -974,7 +1293,30 @@ class _NoteEditorState extends State<_NoteEditor> {
                 decoration: const InputDecoration(hintText: 'Title'),
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final tag in widget.controller.tags)
+                      FilterChip(
+                        key: Key('note-tag-${tag.name}'),
+                        label: Text(tag.name),
+                        selected: _attached.contains(tag.id),
+                        onSelected: (_) => _toggleTag(tag.id),
+                      ),
+                    ActionChip(
+                      key: const Key('note-new-tag'),
+                      avatar: const Icon(Icons.add, size: 16),
+                      label: const Text('Tag'),
+                      onPressed: _newTag,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
               Expanded(
                 child: TextField(
                   key: const Key('note-body'),
