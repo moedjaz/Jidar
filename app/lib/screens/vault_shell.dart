@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:pdfrx/pdfrx.dart';
 
 import '../models.dart';
@@ -59,6 +60,8 @@ class _VaultShellState extends State<VaultShell> {
         return _filesPage(context);
       case VaultSection.notes:
         return _notesPage(context);
+      case VaultSection.secrets:
+        return _secretsPage(context);
       case VaultSection.favourites:
         return _favouritesPage(context);
       case VaultSection.deleted:
@@ -523,6 +526,435 @@ class _VaultShellState extends State<VaultShell> {
     );
   }
 
+  // -------------------------------------------------------------- secrets
+
+  String _secretQuery = '';
+
+  IconData _secretIcon(String kind) {
+    switch (kind) {
+      case 'password':
+        return Icons.password_outlined;
+      case 'api_key':
+        return Icons.vpn_key_outlined;
+      case 'access_token':
+        return Icons.token_outlined;
+      case 'env_var':
+        return Icons.terminal_outlined;
+      case 'ssh_key':
+        return Icons.dns_outlined;
+      case 'private_key':
+        return Icons.security_outlined;
+      case 'recovery_phrase':
+      case 'recovery_code':
+        return Icons.restore_outlined;
+      default:
+        return Icons.key_outlined;
+    }
+  }
+
+  Widget _secretsPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _secretQuery.trim().toLowerCase();
+    final secrets = c.secrets.where((s) {
+      if (query.isEmpty) return true;
+      return s.title.toLowerCase().contains(query) ||
+          s.username.toLowerCase().contains(query) ||
+          s.url.toLowerCase().contains(query) ||
+          s.notes.toLowerCase().contains(query);
+    }).toList();
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Secrets', style: theme.textTheme.headlineSmall)),
+              FilledButton.icon(
+                key: const Key('new-secret-button'),
+                onPressed: () => _editSecret(context, null),
+                icon: const Icon(Icons.add),
+                label: const Text('New secret'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('secret-search'),
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Search titles, usernames, URLs and notes',
+            ),
+            onChanged: (v) => setState(() => _secretQuery = v),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: secrets.isEmpty
+                ? Center(child: Text('No secrets yet.', style: theme.textTheme.bodyMedium))
+                : ListView.separated(
+                    itemCount: secrets.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) => _secretTile(context, secrets[i]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _secretTile(BuildContext context, VaultSecret secret) {
+    final tagIds = c.tagsForItem('secret', secret.id);
+    final tagNames = {for (final t in c.tags) t.id: t.name};
+    final subtitle = <String>[
+      secretKindLabel(secret.kind),
+      if (secret.username.isNotEmpty) secret.username,
+      if (secret.expiry > 0) 'expires ${_dateLabel(secret.expiry)}',
+    ].join(' · ');
+    return ListTile(
+      key: Key('secret-${secret.title}'),
+      leading: Icon(_secretIcon(secret.kind)),
+      title: Text(secret.title.isEmpty ? 'Untitled secret' : secret.title),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (tagIds.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: 6,
+                children: [
+                  for (final id in tagIds)
+                    if (tagNames.containsKey(id))
+                      Chip(
+                        label: Text(tagNames[id]!),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      trailing: PopupMenuButton<String>(
+        key: Key('secret-menu-${secret.title}'),
+        onSelected: (action) => _secretAction(context, secret, action),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'reveal', child: Text('Reveal / copy value')),
+          PopupMenuItem(value: 'copy-username', child: Text('Copy username')),
+          PopupMenuItem(value: 'copy-url', child: Text('Copy URL')),
+          PopupMenuItem(value: 'edit', child: Text('Edit')),
+          PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
+          PopupMenuItem(value: 'delete', child: Text('Delete')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _secretAction(BuildContext context, VaultSecret secret, String action) async {
+    switch (action) {
+      case 'reveal':
+        await _revealSecret(context, secret);
+        break;
+      case 'copy-username':
+        if (secret.username.isNotEmpty) {
+          await Clipboard.setData(ClipboardData(text: secret.username));
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Username copied.')));
+          }
+        }
+        break;
+      case 'copy-url':
+        if (secret.url.isNotEmpty) {
+          await Clipboard.setData(ClipboardData(text: secret.url));
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('URL copied.')));
+          }
+        }
+        break;
+      case 'edit':
+        await _editSecret(context, secret);
+        break;
+      case 'favourite':
+        await c.toggleFavourite('secret', secret.id);
+        break;
+      case 'delete':
+        await c.deleteSecret(secret.id);
+        break;
+    }
+  }
+
+  Future<String?> _askPassphrase(BuildContext context, String title) async {
+    final field = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          key: const Key('reauth-passphrase'),
+          controller: field,
+          obscureText: true,
+          autofocus: true,
+          onSubmitted: (_) => Navigator.of(context).pop(field.text),
+          decoration: const InputDecoration(labelText: 'Vault passphrase'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('reauth-submit'),
+            onPressed: () => Navigator.of(context).pop(field.text),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+    return value;
+  }
+
+  Future<void> _revealSecret(BuildContext context, VaultSecret secret) async {
+    final passphrase = await _askPassphrase(context, 'Confirm passphrase to reveal');
+    if (passphrase == null) return;
+    String? value;
+    String? error;
+    try {
+      value = await c.revealSecret(secret.id, passphrase);
+    } catch (e) {
+      error = e.toString().contains('InvalidCredentials') || e.toString().contains('invalid credentials')
+          ? 'Incorrect passphrase.'
+          : e.toString();
+    }
+    if (!context.mounted) return;
+    if (value == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error ?? 'Could not reveal.')));
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(secret.title),
+        content: SelectableText(value!, key: const Key('revealed-value')),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: value!));
+              if (context.mounted) Navigator.of(context).pop();
+            },
+            child: const Text('Copy'),
+          ),
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editSecret(BuildContext context, VaultSecret? existing) async {
+    String value = '';
+    if (existing != null) {
+      final passphrase = await _askPassphrase(context, 'Confirm passphrase to edit');
+      if (passphrase == null) return;
+      try {
+        value = await c.revealSecret(existing.id, passphrase);
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Incorrect passphrase.')));
+        }
+        return;
+      }
+    }
+    if (!context.mounted) return;
+
+    final titleCtrl = TextEditingController(text: existing?.title ?? '');
+    final userCtrl = TextEditingController(text: existing?.username ?? '');
+    final valueCtrl = TextEditingController(text: value);
+    final urlCtrl = TextEditingController(text: existing?.url ?? '');
+    final notesCtrl = TextEditingController(text: existing?.notes ?? '');
+    String kind = existing?.kind ?? 'password';
+    String folderId = existing?.folderId ?? '';
+    int expiry = existing?.expiry ?? 0;
+    final selectedTags = existing == null ? <String>{} : c.tagsForItem('secret', existing.id);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(existing == null ? 'New secret' : 'Edit secret'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<String>(
+                    key: const Key('secret-kind'),
+                    initialValue: kind,
+                    decoration: const InputDecoration(labelText: 'Type'),
+                    items: [
+                      for (final k in secretKinds)
+                        DropdownMenuItem(value: k, child: Text(secretKindLabel(k))),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => kind = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('secret-title'),
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(labelText: 'Title'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('secret-username'),
+                    controller: userCtrl,
+                    decoration: const InputDecoration(labelText: 'Username / account'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('secret-value'),
+                    controller: valueCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Value (encrypted)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('secret-url'),
+                    controller: urlCtrl,
+                    decoration: const InputDecoration(labelText: 'URL'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('secret-notes'),
+                    controller: notesCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Notes'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          expiry > 0 ? 'Expires ${_dateLabel(expiry)}' : 'No expiry date',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime(2100),
+                            initialDate: expiry > 0
+                                ? DateTime.fromMillisecondsSinceEpoch(expiry * 1000)
+                                : DateTime.now(),
+                          );
+                          if (picked != null) {
+                            setState(() => expiry = picked.millisecondsSinceEpoch ~/ 1000);
+                          }
+                        },
+                        child: const Text('Pick date'),
+                      ),
+                      if (expiry > 0)
+                        TextButton(
+                          onPressed: () => setState(() => expiry = 0),
+                          child: const Text('Clear'),
+                        ),
+                    ],
+                  ),
+                  if (c.folders.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      initialValue: folderId,
+                      decoration: const InputDecoration(labelText: 'Folder'),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('No folder')),
+                        for (final f in c.folders) DropdownMenuItem(value: f.id, child: Text(f.name)),
+                      ],
+                      onChanged: (v) => setState(() => folderId = v ?? ''),
+                    ),
+                  ],
+                  if (c.tags.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final tag in c.tags)
+                          FilterChip(
+                            key: Key('secret-tag-${tag.name}'),
+                            label: Text(tag.name),
+                            selected: selectedTags.contains(tag.id),
+                            onSelected: (_) => setState(() {
+                              if (selectedTags.contains(tag.id)) {
+                                selectedTags.remove(tag.id);
+                              } else {
+                                selectedTags.add(tag.id);
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              key: const Key('secret-save'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    if (titleCtrl.text.trim().isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('A title is required.')));
+      }
+      return;
+    }
+
+    VaultSecret? result;
+    if (existing == null) {
+      result = await c.createSecret(
+        kind: kind,
+        title: titleCtrl.text.trim(),
+        username: userCtrl.text,
+        value: valueCtrl.text,
+        url: urlCtrl.text.trim(),
+        notes: notesCtrl.text,
+        expiry: expiry,
+        folderId: folderId,
+      );
+    } else {
+      await c.updateSecret(
+        existing.id,
+        folderId: folderId,
+        kind: kind,
+        title: titleCtrl.text.trim(),
+        username: userCtrl.text,
+        value: valueCtrl.text,
+        url: urlCtrl.text.trim(),
+        notes: notesCtrl.text,
+        expiry: expiry,
+      );
+      result = existing;
+    }
+    if (result != null) {
+      final current = c.tagsForItem('secret', result.id);
+      for (final tag in c.tags) {
+        final want = selectedTags.contains(tag.id);
+        final has = current.contains(tag.id);
+        if (want != has) {
+          await c.toggleItemTag('secret', result.id, tag.id);
+        }
+      }
+    }
+  }
+
   // ------------------------------------------------------ favourites/deleted
 
   Widget _favouritesPage(BuildContext context) {
@@ -530,6 +962,7 @@ class _VaultShellState extends State<VaultShell> {
     final titles = <String, String>{
       for (final f in c.files) 'file:${f.id}': f.name,
       for (final n in c.notes) 'note:${n.id}': n.title,
+      for (final s in c.secrets) 'secret:${s.id}': s.title,
     };
     final entries = c.favourites
         .where((f) => titles.containsKey('${f.itemType}:${f.itemId}'))
@@ -567,7 +1000,7 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _deletedPage(BuildContext context) {
     final theme = Theme.of(context);
-    final isEmpty = c.deletedFiles.isEmpty && c.deletedNotes.isEmpty;
+    final isEmpty = c.deletedFiles.isEmpty && c.deletedNotes.isEmpty && c.deletedSecrets.isEmpty;
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -614,6 +1047,25 @@ class _VaultShellState extends State<VaultShell> {
                                 tooltip: 'Delete forever',
                                 icon: const Icon(Icons.delete_forever_outlined),
                                 onPressed: () => c.purgeNote(note.id),
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (final secret in c.deletedSecrets)
+                        ListTile(
+                          leading: const Icon(Icons.key_outlined),
+                          title: Text(secret.title),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextButton(
+                                onPressed: () => c.restoreSecret(secret.id),
+                                child: const Text('Restore'),
+                              ),
+                              IconButton(
+                                tooltip: 'Delete forever',
+                                icon: const Icon(Icons.delete_forever_outlined),
+                                onPressed: () => c.purgeSecret(secret.id),
                               ),
                             ],
                           ),
@@ -1072,6 +1524,7 @@ class _Sidebar extends StatelessWidget {
           const Divider(height: 24),
           _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
           _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
+          _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
           _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
           _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
           _navItem(context, VaultSection.search, Icons.search, 'Search'),

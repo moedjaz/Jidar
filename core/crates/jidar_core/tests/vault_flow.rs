@@ -255,3 +255,85 @@ fn tags_attach_to_notes_and_filter_pairs() {
     assert_eq!(session.list_note_tags(&work.id).unwrap().len(), 1);
     assert!(session.delete_tag(&ideas.id).is_err());
 }
+
+#[test]
+fn secrets_lifecycle_and_reauth_reveal() {
+    let (vault, _phrase, dir) = create_vault("secrets");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let work = session.create_collection("Work", "briefcase", "#222222", 0).unwrap();
+
+    let s = session
+        .create_secret(
+            &work.id,
+            None,
+            "api_key",
+            "GitHub token",
+            "abdul",
+            "ghp_secretvalue",
+            "https://github.com",
+            "personal access token",
+            Some(1_900_000_000),
+        )
+        .unwrap();
+    assert_eq!(s.value, "");
+
+    let list = session.list_secrets(&work.id, false).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].value, "");
+    assert_eq!(list[0].kind, "api_key");
+    assert_eq!(list[0].expiry, Some(1_900_000_000));
+
+    // Reveal requires re-entering the passphrase; wrong passphrase fails closed.
+    assert!(matches!(
+        session.reveal_secret(&s.id, "not the passphrase"),
+        Err(JidarError::InvalidCredentials)
+    ));
+    assert_eq!(
+        session.reveal_secret(&s.id, "correct horse battery staple").unwrap(),
+        "ghp_secretvalue"
+    );
+
+    let updated = session
+        .update_secret(
+            &s.id,
+            None,
+            "access_token",
+            "GitHub token",
+            "abdul",
+            "ghp_newvalue",
+            "https://github.com",
+            "personal access token",
+            None,
+        )
+        .unwrap();
+    assert_eq!(updated.kind, "access_token");
+    assert_eq!(session.reveal_secret(&s.id, "correct horse battery staple").unwrap(), "ghp_newvalue");
+    assert!(matches!(
+        session.create_secret(&work.id, None, "bogus_kind", "x", "", "", "", "", None),
+        Err(JidarError::Crypto(_))
+    ));
+
+    let tag = session.create_tag(&work.id, "dev", "#3C8FA8").unwrap();
+    session.add_item_tag("secret", &s.id, &tag.id).unwrap();
+    let triples = session.list_item_tags(&work.id).unwrap();
+    assert!(triples.contains(&("secret".to_string(), s.id.clone(), tag.id.clone())));
+    session.add_favourite(&work.id, "secret", &s.id).unwrap();
+    let hits = session.search(&work.id, "GitHub").unwrap();
+    assert!(hits.iter().any(|h| h.item_type == "secret" && h.item_id == s.id));
+
+    session.delete_secret(&s.id).unwrap();
+    assert_eq!(session.list_secrets(&work.id, false).unwrap().len(), 0);
+    assert_eq!(session.list_secrets(&work.id, true).unwrap().len(), 1);
+    session.restore_secret(&s.id).unwrap();
+    assert_eq!(session.list_secrets(&work.id, false).unwrap().len(), 1);
+    session.delete_secret(&s.id).unwrap();
+    session.purge_secret(&s.id).unwrap();
+    assert!(session.list_secrets(&work.id, true).unwrap().is_empty());
+
+    // Neither the value nor the titles are ever stored in plaintext.
+    drop(session);
+    let db_bytes = fs::read(dir.join("vault.db")).unwrap();
+    for needle in [b"ghp_newvalue".as_slice(), b"GitHub token"] {
+        assert!(!db_bytes.windows(needle.len()).any(|w| w == needle));
+    }
+}

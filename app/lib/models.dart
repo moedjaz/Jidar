@@ -181,3 +181,77 @@ class BackupSummary {
   final int entryCount;
   final int backupBytes;
 }
+
+const List<String> secretKinds = [
+  'password',
+  'api_key',
+  'access_token',
+  'env_var',
+  'ssh_key',
+  'private_key',
+  'recovery_phrase',
+  'recovery_code',
+  'other',
+];
+
+String secretKindLabel(String kind) {
+  switch (kind) {
+    case 'password':
+      return 'Password';
+    case 'api_key':
+      return 'API key';
+    case 'access_token':
+      return 'Access token';
+    case 'env_var':
+      return 'Environment variable';
+    case 'ssh_key':
+      return 'SSH key';
+    case 'private_key':
+      return 'Private key';
+    case 'recovery_phrase':
+      return 'Recovery phrase';
+    case 'recovery_code':
+      return 'Recovery code';
+    default:
+      return 'Other';
+  }
+}
+
+class VaultSecret {
+  const VaultSecret({
+    required this.id,
+    required this.collectionId,
+    required this.folderId,
+    required this.kind,
+    required this.title,
+    required this.username,
+    required this.url,
+    required this.notes,
+    required this.expiry,
+    required this.deletedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String collectionId;
+  final String folderId;
+  final String kind;
+  final String title;
+  final String username;
+  final String url;
+  final String notes;
+  final int expiry;
+  final int deletedAt;
+  final int createdAt;
+  final int updatedAt;
+
+  bool get isDeleted => deletedAt > 0;
+}
+
+class ItemTag {
+  const ItemTag({required this.itemType, required this.itemId, required this.tagId});
+  final String itemType;
+  final String itemId;
+  final String tagId;
+}

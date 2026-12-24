@@ -19,6 +19,7 @@ pub mod keys;
 pub mod notes;
 pub mod recovery;
 pub mod search;
+pub mod secrets;
 pub mod tags;
 pub mod vault;
 
@@ -30,6 +31,7 @@ pub use error::{JidarError, Result};
 pub use files::FileRecord;
 pub use header::VAULT_FORMAT_VERSION;
 pub use recovery::RecoveryPhrase;
+pub use secrets::Secret;
 pub use tags::Tag;
 pub use vault::{Session, Vault};
 

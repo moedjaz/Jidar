@@ -5,7 +5,14 @@ use rusqlite::Connection;
 use crate::crypto::{aad, aead_decrypt, aead_encrypt, hex_encode, KEY_LEN};
 use crate::error::{JidarError, Result};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// v2: secret kinds and expiry on the secrets table, plus a search index for secrets.
+pub const SCHEMA_V2: &str = r#"
+ALTER TABLE secrets ADD COLUMN kind TEXT NOT NULL DEFAULT 'password';
+ALTER TABLE secrets ADD COLUMN expiry INTEGER;
+CREATE VIRTUAL TABLE fts_secrets USING fts5(item_id UNINDEXED, collection_id UNINDEXED, content, tokenize='unicode61');
+"#;
 
 pub const SCHEMA_V1: &str = r#"
 CREATE TABLE collections (
@@ -178,6 +185,22 @@ pub fn migrate(conn: &Connection) -> Result<u32> {
         }
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?1)",
+            [crate::header::now_unix() as i64],
+        )
+        .map_err(|e| JidarError::Storage(format!("cannot record schema version: {e}")))?;
+        conn.execute_batch("COMMIT;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+    }
+
+    if current < 2 {
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if let Err(e) = conn.execute_batch(SCHEMA_V2) {
+            let _ = conn.execute_batch("ROLLBACK;");
+            return Err(JidarError::Storage(format!("schema v2 failed: {e}")));
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?1)",
             [crate::header::now_unix() as i64],
         )
         .map_err(|e| JidarError::Storage(format!("cannot record schema version: {e}")))?;

@@ -508,4 +508,176 @@ class FakeVaultBackend implements VaultBackend {
     if (phrase.split(' ').length != 24) throw StateError('invalid recovery phrase');
     return restoreBackup(path, destination, _backupPassphrases[path] ?? '');
   }
+
+  static final Map<String, List<VaultSecret>> _secrets = {};
+  static final Map<int, String> _secretValues = {};
+  static final Map<String, List<ItemTag>> _itemTags = {};
+  static int _secretSeq = 1;
+
+  String _secretId() => 'secret${_secretSeq++}';
+
+  @override
+  Future<List<VaultSecret>> listSecrets(
+    int handle,
+    String collectionId, {
+    bool includeDeleted = false,
+  }) async {
+    final vault = _vault(handle);
+    return (_secrets[vault] ?? [])
+        .where((s) => s.collectionId == collectionId && (includeDeleted || !s.isDeleted))
+        .toList();
+  }
+
+  @override
+  Future<VaultSecret> createSecret(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+  }) async {
+    final vault = _vault(handle);
+    final now = _now();
+    final secret = VaultSecret(
+      id: _secretId(),
+      collectionId: collectionId,
+      folderId: folderId,
+      kind: kind,
+      title: title,
+      username: username,
+      url: url,
+      notes: notes,
+      expiry: expiry,
+      deletedAt: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _secrets.putIfAbsent(vault, () => []).add(secret);
+    _secretValues[secret.id.hashCode] = value;
+    return secret;
+  }
+
+  @override
+  Future<VaultSecret> updateSecret(
+    int handle,
+    String secretId, {
+    required String folderId,
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+  }) async {
+    final vault = _vault(handle);
+    final list = _secrets[vault]!;
+    final i = list.indexWhere((s) => s.id == secretId);
+    if (i < 0) throw StateError('not found');
+    final old = list[i];
+    final updated = VaultSecret(
+      id: old.id,
+      collectionId: old.collectionId,
+      folderId: folderId,
+      kind: kind,
+      title: title,
+      username: username,
+      url: url,
+      notes: notes,
+      expiry: expiry,
+      deletedAt: old.deletedAt,
+      createdAt: old.createdAt,
+      updatedAt: _now(),
+    );
+    list[i] = updated;
+    _secretValues[secretId.hashCode] = value;
+    return updated;
+  }
+
+  @override
+  Future<String> revealSecret(int handle, String secretId, String passphrase) async {
+    final vault = _vault(handle);
+    if (_passphrases[vault] != passphrase) throw StateError('invalid credentials');
+    return _secretValues[secretId.hashCode] ?? '';
+  }
+
+  @override
+  Future<void> deleteSecret(int handle, String secretId) async {
+    final vault = _vault(handle);
+    final list = _secrets[vault]!;
+    final i = list.indexWhere((s) => s.id == secretId);
+    if (i < 0) return;
+    final s = list[i];
+    list[i] = VaultSecret(
+      id: s.id,
+      collectionId: s.collectionId,
+      folderId: s.folderId,
+      kind: s.kind,
+      title: s.title,
+      username: s.username,
+      url: s.url,
+      notes: s.notes,
+      expiry: s.expiry,
+      deletedAt: _now(),
+      createdAt: s.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> restoreSecret(int handle, String secretId) async {
+    final vault = _vault(handle);
+    final list = _secrets[vault]!;
+    final i = list.indexWhere((s) => s.id == secretId);
+    if (i < 0) return;
+    final s = list[i];
+    list[i] = VaultSecret(
+      id: s.id,
+      collectionId: s.collectionId,
+      folderId: s.folderId,
+      kind: s.kind,
+      title: s.title,
+      username: s.username,
+      url: s.url,
+      notes: s.notes,
+      expiry: s.expiry,
+      deletedAt: 0,
+      createdAt: s.createdAt,
+      updatedAt: _now(),
+    );
+  }
+
+  @override
+  Future<void> purgeSecret(int handle, String secretId) async {
+    final vault = _vault(handle);
+    _secrets[vault]?.removeWhere((s) => s.id == secretId);
+  }
+
+  @override
+  Future<void> addItemTag(int handle, String itemType, String itemId, String tagId) async {
+    final vault = _vault(handle);
+    final list = _itemTags.putIfAbsent(vault, () => []);
+    if (!list.any((t) => t.itemType == itemType && t.itemId == itemId && t.tagId == tagId)) {
+      list.add(ItemTag(itemType: itemType, itemId: itemId, tagId: tagId));
+    }
+  }
+
+  @override
+  Future<void> removeItemTag(int handle, String itemType, String itemId, String tagId) async {
+    final vault = _vault(handle);
+    _itemTags[vault]?.removeWhere(
+      (t) => t.itemType == itemType && t.itemId == itemId && t.tagId == tagId,
+    );
+  }
+
+  @override
+  Future<List<ItemTag>> listItemTags(int handle, String collectionId) async {
+    final vault = _vault(handle);
+    return List<ItemTag>.from(_itemTags[vault] ?? []);
+  }
 }

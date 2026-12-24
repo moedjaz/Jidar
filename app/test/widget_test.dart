@@ -145,5 +145,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Untitled note'), findsOneWidget);
   });
+
+  testWidgets('secrets are masked, reveal requires the passphrase', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('section-secrets')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('new-secret-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('secret-title')), 'GitHub token');
+    await tester.enterText(find.byKey(const Key('secret-username')), 'abdul');
+    await tester.enterText(find.byKey(const Key('secret-value')), 'ghp_secret');
+    await tester.ensureVisible(find.byKey(const Key('secret-save')));
+    await tester.tap(find.byKey(const Key('secret-save')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('secret-GitHub token')), findsOneWidget);
+    expect(find.text('ghp_secret'), findsNothing);
+
+    // Wrong passphrase does not reveal.
+    await tester.tap(find.byKey(const Key('secret-menu-GitHub token')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reveal / copy value'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('reauth-passphrase')), 'wrong');
+    await tester.tap(find.byKey(const Key('reauth-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('ghp_secret'), findsNothing);
+    expect(find.text('Incorrect passphrase.'), findsOneWidget);
+
+    // Correct passphrase reveals it.
+    await tester.tap(find.byKey(const Key('secret-menu-GitHub token')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reveal / copy value'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('reauth-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('reauth-submit')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('revealed-value')), findsOneWidget);
+    expect(find.text('ghp_secret'), findsOneWidget);
+  });
 }
 

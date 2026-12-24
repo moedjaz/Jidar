@@ -378,4 +378,115 @@ class RustVaultBackend implements VaultBackend {
         entryCount: s.entryCount,
         backupBytes: s.backupBytes,
       );
+
+  VaultSecret _secret(rust.BridgeSecret s) => VaultSecret(
+        id: s.id,
+        collectionId: s.collectionId,
+        folderId: s.folderId,
+        kind: s.kind,
+        title: s.title,
+        username: s.username,
+        url: s.url,
+        notes: s.notes,
+        expiry: s.expiry,
+        deletedAt: s.deletedAt,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      );
+
+  @override
+  Future<List<VaultSecret>> listSecrets(
+    int handle,
+    String collectionId, {
+    bool includeDeleted = false,
+  }) async =>
+      (await rust.listSecrets(
+        handle: _h(handle),
+        collectionId: collectionId,
+        includeDeleted: includeDeleted,
+      ))
+          .map(_secret)
+          .toList();
+
+  @override
+  Future<VaultSecret> createSecret(
+    int handle,
+    String collectionId, {
+    required String folderId,
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+  }) async =>
+      _secret(await rust.createSecret(
+        handle: _h(handle),
+        collectionId: collectionId,
+        folderId: folderId,
+        kind: kind,
+        title: title,
+        username: username,
+        value: value,
+        url: url,
+        notes: notes,
+        expiry: expiry,
+      ));
+
+  @override
+  Future<VaultSecret> updateSecret(
+    int handle,
+    String secretId, {
+    required String folderId,
+    required String kind,
+    required String title,
+    required String username,
+    required String value,
+    required String url,
+    required String notes,
+    required int expiry,
+  }) async =>
+      _secret(await rust.updateSecret(
+        handle: _h(handle),
+        secretId: secretId,
+        folderId: folderId,
+        kind: kind,
+        title: title,
+        username: username,
+        value: value,
+        url: url,
+        notes: notes,
+        expiry: expiry,
+      ));
+
+  @override
+  Future<String> revealSecret(int handle, String secretId, String passphrase) =>
+      rust.revealSecret(handle: _h(handle), secretId: secretId, passphrase: passphrase);
+
+  @override
+  Future<void> deleteSecret(int handle, String secretId) =>
+      rust.deleteSecret(handle: _h(handle), secretId: secretId);
+
+  @override
+  Future<void> restoreSecret(int handle, String secretId) =>
+      rust.restoreSecret(handle: _h(handle), secretId: secretId);
+
+  @override
+  Future<void> purgeSecret(int handle, String secretId) =>
+      rust.purgeSecret(handle: _h(handle), secretId: secretId);
+
+  @override
+  Future<void> addItemTag(int handle, String itemType, String itemId, String tagId) =>
+      rust.addItemTag(handle: _h(handle), itemType: itemType, itemId: itemId, tagId: tagId);
+
+  @override
+  Future<void> removeItemTag(int handle, String itemType, String itemId, String tagId) =>
+      rust.removeItemTag(handle: _h(handle), itemType: itemType, itemId: itemId, tagId: tagId);
+
+  @override
+  Future<List<ItemTag>> listItemTags(int handle, String collectionId) async =>
+      (await rust.listItemTags(handle: _h(handle), collectionId: collectionId))
+          .map((t) => ItemTag(itemType: t.itemType, itemId: t.itemId, tagId: t.tagId))
+          .toList();
 }
