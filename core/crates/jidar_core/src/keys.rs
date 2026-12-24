@@ -38,11 +38,6 @@ impl MasterKey {
     pub(crate) fn meta_key(&self) -> Zeroizing<[u8; KEY_LEN]> {
         hkdf_derive(&self.0, b"jidar/meta-key/v1")
     }
-
-    /// Key used to check a re-entered recovery phrase against the vault.
-    pub(crate) fn recovery_check_key(&self) -> Zeroizing<[u8; KEY_LEN]> {
-        hkdf_derive(&self.0, b"jidar/recovery-check/v1")
-    }
 }
 
 impl std::fmt::Debug for MasterKey {

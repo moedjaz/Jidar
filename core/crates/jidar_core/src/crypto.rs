@@ -231,9 +231,9 @@ mod tests {
     #[test]
     fn aead_round_trip_and_tamper_detection() {
         let key = random_key();
-        let aad = aad(&[b"jidar.test.v1", b"row-1"]);
-        let ct = aead_encrypt(&key, &aad, b"secret").unwrap();
-        let pt = aead_decrypt(&key, &aad, &ct).unwrap();
+        let bound = aad(&[b"jidar.test.v1", b"row-1"]);
+        let ct = aead_encrypt(&key, &bound, b"secret").unwrap();
+        let pt = aead_decrypt(&key, &bound, &ct).unwrap();
         assert_eq!(&pt[..], b"secret");
 
         // Wrong AAD fails closed.
@@ -242,10 +242,10 @@ mod tests {
         let mut tampered = ct.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 0x01;
-        assert!(aead_decrypt(&key, &aad, &tampered).is_err());
+        assert!(aead_decrypt(&key, &bound, &tampered).is_err());
         // Wrong key fails.
         let other = random_key();
-        assert!(aead_decrypt(&other, &aad, &ct).is_err());
+        assert!(aead_decrypt(&other, &bound, &ct).is_err());
     }
 
     #[test]
