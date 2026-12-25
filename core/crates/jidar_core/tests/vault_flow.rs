@@ -694,3 +694,36 @@ fn global_search_filters_recent_and_smart_folders() {
     assert!(session.list_smart_folders(&work.id).unwrap().is_empty());
     assert!(session.run_smart_folder(&folder.id).is_err());
 }
+
+#[test]
+fn biometric_wrap_enroll_unlock_and_disable() {
+    let (vault, _phrase, _dir) = create_vault("biometric");
+    let mut session = vault.unlock("correct horse battery staple").unwrap();
+    assert!(!vault.has_biometric().unwrap());
+    let secret = session.enroll_biometric().unwrap();
+    assert_eq!(secret.len(), 64);
+    assert!(vault.has_biometric().unwrap());
+    drop(session);
+
+    let bio_session = vault.unlock_with_biometric(&secret).unwrap();
+    bio_session.create_collection("Bio", "lock", "#000000", 0).unwrap();
+    drop(bio_session);
+
+    assert!(matches!(
+        vault.unlock_with_biometric(&"0".repeat(64)),
+        Err(JidarError::InvalidCredentials)
+    ));
+
+    let mut s = vault.unlock("correct horse battery staple").unwrap();
+    s.change_passphrase("new passphrase").unwrap();
+    drop(s);
+    let reopened = vault.unlock("new passphrase").unwrap();
+    assert_eq!(reopened.list_collections().unwrap()[0].name, "Bio");
+    drop(reopened);
+    drop(vault.unlock_with_biometric(&secret).unwrap());
+
+    vault.disable_biometric().unwrap();
+    assert!(!vault.has_biometric().unwrap());
+    assert!(vault.unlock_with_biometric(&secret).is_err());
+    assert!(vault.unlock("new passphrase").is_ok());
+}

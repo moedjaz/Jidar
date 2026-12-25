@@ -1,0 +1,109 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart' show MethodChannel;
+
+/// Bridge to the native Windows runner (`jidar/platform`). Every call is a safe
+/// no-op on other platforms and in tests where no plugin is registered.
+class PlatformBridge {
+  static const MethodChannel _channel = MethodChannel('jidar/platform');
+  static void Function(String event)? onEvent;
+  static bool _handlerInstalled = false;
+
+  static bool get supported => Platform.isWindows;
+
+  static void ensureInitialized() {
+    if (_handlerInstalled || !supported) return;
+    _handlerInstalled = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'nativeEvent') {
+        final event = call.arguments;
+        if (event is String) onEvent?.call(event);
+      }
+      return null;
+    });
+  }
+
+  static Future<bool> helloAvailable() async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('helloAvailable').timeout(const Duration(seconds: 3)) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> helloHasKey(String vaultPath) async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('helloHasKey', {'vaultPath': vaultPath}).timeout(const Duration(seconds: 3)) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Creates the Windows Hello credential and stores the DPAPI-protected secret.
+  static Future<bool> helloEnroll(
+    String vaultPath,
+    String secretHex,
+    String entropy,
+  ) async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('helloEnroll', {
+            'vaultPath': vaultPath,
+            'secretHex': secretHex,
+            'entropy': entropy,
+          }).timeout(const Duration(seconds: 60)) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Asks Windows Hello for user presence and returns the protected secret.
+  static Future<String?> helloUnlock(String vaultPath, String entropy) async {
+    if (!supported) return null;
+    try {
+      return await _channel.invokeMethod<String>('helloUnlock', {
+        'vaultPath': vaultPath,
+        'entropy': entropy,
+      }).timeout(const Duration(seconds: 120));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> helloRemove(String vaultPath) async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod<void>('helloRemove', {'vaultPath': vaultPath});
+    } catch (_) {}
+  }
+
+  /// Excludes the window from screen capture (Windows 10 2004+).
+  static Future<bool> setCaptureProtection(bool enabled) async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('setCaptureProtection', {'enabled': enabled}).timeout(const Duration(seconds: 3)) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> showToast(String title, String body) async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod<void>('showToast', {'title': title, 'body': body});
+    } catch (_) {}
+  }
+
+  static Future<void> setTrayEnabled(bool enabled) async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod<void>('setTrayEnabled', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  /// Stable DPAPI entropy string for a vault directory.
+  static String entropyFor(String vaultPath) => 'jidar-windows-hello-v1:$vaultPath';
+}

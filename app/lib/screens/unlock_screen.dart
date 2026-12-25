@@ -87,6 +87,15 @@ class _UnlockScreenState extends State<UnlockScreen> {
                   child: Text(controller.busy ? 'Unlocking…' : 'Unlock'),
                 ),
                 const SizedBox(height: 8),
+                if (!_useRecovery && controller.helloEnrolled && controller.helloAvailable) ...[
+                  OutlinedButton.icon(
+                    key: const Key('unlock-hello'),
+                    onPressed: controller.busy ? null : () => controller.unlockWithHello(),
+                    icon: const Icon(Icons.fingerprint),
+                    label: const Text('Unlock with Windows Hello'),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 TextButton(
                   key: const Key('toggle-recovery'),
                   onPressed: () => setState(() => _useRecovery = !_useRecovery),

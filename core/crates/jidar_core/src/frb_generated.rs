@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.14.0-beta.2";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1210385352;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 552210346;
 
 // Section: executor
 
@@ -237,6 +237,105 @@ fn wire__crate__api__attach_document_file_impl(
                 transform_result_sse::<_, String>((move || {
                     let output_ok =
                         crate::api::attach_document_file(api_handle, api_document_id, api_file_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__biometric_disable_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "biometric_disable",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::biometric_disable(api_path)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__biometric_enroll_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "biometric_enroll",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::biometric_enroll(api_handle)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__biometric_enrolled_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "biometric_enrolled",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::biometric_enrolled(api_path)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2716,6 +2815,41 @@ fn wire__crate__api__unlock_vault_impl(
         },
     )
 }
+fn wire__crate__api__unlock_vault_with_biometric_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "unlock_vault_with_biometric",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_secret_hex = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::unlock_vault_with_biometric(api_path, api_secret_hex)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__unlock_vault_with_recovery_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3806,86 +3940,90 @@ fn pde_ffi_dispatcher_primary_impl(
         3 => wire__crate__api__add_link_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__add_note_tag_impl(port, ptr, rust_vec_len, data_len),
         5 => wire__crate__api__attach_document_file_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__change_passphrase_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__create_backup_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__create_collection_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__create_document_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__create_folder_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__create_note_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__create_secret_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__create_smart_folder_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__create_tag_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__create_vault_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__delete_collection_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__delete_document_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__delete_file_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__delete_folder_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__delete_link_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__delete_note_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__delete_secret_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__delete_smart_folder_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__delete_tag_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__detach_document_file_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__enrich_link_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__expiring_items_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__export_file_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__get_setting_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__import_file_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__link_thumbnail_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__list_collections_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__list_documents_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__list_favourites_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__list_files_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__list_folders_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__list_item_tags_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__list_links_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__list_note_tags_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__list_notes_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__list_secrets_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__list_smart_folders_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__list_tags_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__lock_vault_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__move_file_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__purge_document_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__purge_file_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__purge_link_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__purge_note_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__purge_secret_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__read_file_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__read_file_range_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__recent_items_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__remove_favourite_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__remove_item_tag_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__remove_note_tag_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__rename_collection_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__rename_file_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__rename_folder_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
-        61 => {
+        6 => wire__crate__api__biometric_disable_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__biometric_enroll_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__biometric_enrolled_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__change_passphrase_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__create_backup_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__create_collection_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__create_document_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__create_folder_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__create_note_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__create_secret_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__create_smart_folder_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__create_tag_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__create_vault_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__delete_collection_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__delete_document_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__delete_file_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__delete_folder_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__delete_link_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__delete_note_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__delete_secret_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__delete_smart_folder_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__delete_tag_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__detach_document_file_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__enrich_link_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__expiring_items_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__export_file_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__get_setting_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__import_file_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__link_thumbnail_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__list_collections_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__list_documents_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__list_favourites_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__list_files_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__list_folders_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__list_item_tags_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__list_links_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__list_note_tags_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__list_notes_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__list_secrets_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__list_smart_folders_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__list_tags_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__lock_vault_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__move_file_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__purge_document_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__purge_file_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__purge_link_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__purge_note_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__purge_secret_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__read_file_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__read_file_range_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__recent_items_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__remove_favourite_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__remove_item_tag_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__remove_note_tag_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__rename_collection_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__rename_file_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__rename_folder_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
+        64 => {
             wire__crate__api__restore_backup_with_recovery_impl(port, ptr, rust_vec_len, data_len)
         }
-        62 => wire__crate__api__restore_document_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__restore_file_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__restore_link_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__restore_note_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__restore_secret_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__run_smart_folder_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__search_global_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__storage_usage_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__unlock_vault_with_recovery_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__update_document_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__update_link_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__update_note_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__update_secret_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__vault_exists_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__verify_backup_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__verify_backup_with_recovery_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__verify_file_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__restore_document_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__restore_file_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__restore_link_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__restore_note_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__restore_secret_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__run_smart_folder_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__search_global_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__storage_usage_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__unlock_vault_with_biometric_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__unlock_vault_with_recovery_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__update_document_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__update_link_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__update_note_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__update_secret_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__verify_backup_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__verify_backup_with_recovery_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__verify_file_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

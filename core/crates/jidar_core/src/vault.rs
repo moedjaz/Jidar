@@ -90,6 +90,28 @@ impl Session {
         self.header = header;
         Ok(())
     }
+
+    /// Enrols a platform unlock key: returns a fresh random 32-byte secret (hex)
+    /// that opens the biometric wrap of the master key. Callers gate this secret
+    /// behind the platform's user-presence check (for example Windows Hello) and
+    /// store it protected by the OS (for example DPAPI).
+    pub fn enroll_biometric(&mut self) -> Result<String> {
+        use crate::crypto::{hex_encode, hkdf_derive, random_key};
+        use crate::header::{BiometricWrap, PURPOSE_BIOMETRIC};
+        let master = self.master()?.clone();
+        let secret = random_key();
+        let bio_kek = hkdf_derive(&secret, b"jidar/biometric-wrap/v1");
+        let ciphertext =
+            wrap_master_key(&bio_kek, &self.header.vault_id, PURPOSE_BIOMETRIC, &master)?;
+        let mut header = self.header.clone();
+        header.biometric = Some(BiometricWrap {
+            ciphertext,
+            created_at: now_unix(),
+        });
+        header.write(&self.vault_dir.join(HEADER_FILE))?;
+        self.header = header;
+        Ok(hex_encode(&*secret))
+    }
 }
 
 impl Drop for Session {
@@ -173,6 +195,7 @@ impl Vault {
                 kdf: recovery_kdf,
                 ciphertext: recovery_ciphertext,
             },
+            biometric: None,
         };
         header.write(&vault.dir.join(HEADER_FILE))?;
 
@@ -219,5 +242,49 @@ impl Vault {
     pub fn change_passphrase(&self, current_passphrase: &str, new_passphrase: &str) -> Result<()> {
         let mut session = self.unlock(current_passphrase)?;
         session.change_passphrase(new_passphrase)
+    }
+
+    /// True when the vault has a platform unlock wrap (for example Windows Hello).
+    pub fn has_biometric(&self) -> Result<bool> {
+        Ok(self.header()?.biometric.is_some())
+    }
+
+    /// Removes the platform unlock wrap. The passphrase and recovery phrase still work.
+    pub fn disable_biometric(&self) -> Result<()> {
+        let mut header = self.header()?;
+        if header.biometric.is_none() {
+            return Ok(());
+        }
+        header.biometric = None;
+        header.write(&self.dir.join(HEADER_FILE))
+    }
+
+    /// Unlocks the vault with a platform unlock secret issued by `enroll_biometric`.
+    /// A wrong or stale secret fails closed as invalid credentials.
+    pub fn unlock_with_biometric(&self, secret_hex: &str) -> Result<Session> {
+        use crate::crypto::{hex_decode, hkdf_derive};
+        use crate::header::PURPOSE_BIOMETRIC;
+        let header = self.header()?;
+        let slot = header
+            .biometric
+            .clone()
+            .ok_or(JidarError::InvalidCredentials)?;
+        let bytes = hex_decode(secret_hex).map_err(|_| JidarError::InvalidCredentials)?;
+        if bytes.len() != 32 {
+            return Err(JidarError::InvalidCredentials);
+        }
+        let mut raw = [0u8; 32];
+        raw.copy_from_slice(&bytes);
+        let bio_kek = hkdf_derive(&raw, b"jidar/biometric-wrap/v1");
+        let master = unwrap_master_key(
+            &bio_kek,
+            &header.vault_id,
+            PURPOSE_BIOMETRIC,
+            &slot.ciphertext,
+        )
+        .map_err(|_| JidarError::InvalidCredentials)?;
+        let conn = db::open_encrypted(&self.dir.join(DB_FILE), &master.db_key())?;
+        db::migrate(&conn)?;
+        Ok(Session::new(self.dir.clone(), header, conn, master))
     }
 }

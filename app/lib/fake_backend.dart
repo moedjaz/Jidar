@@ -1278,4 +1278,32 @@ class FakeVaultBackend implements VaultBackend {
       handle: handle,
     );
   }
+
+  static final Map<String, String> _biometricSecrets = {};
+
+  @override
+  Future<String> biometricEnroll(int handle) async {
+    final vault = _sessionVault[handle]!;
+    final secret = List.generate(32, (i) => ((i * 7 + DateTime.now().microsecond) % 256).toRadixString(16).padLeft(2, '0')).join();
+    _biometricSecrets[vault] = secret;
+    return secret;
+  }
+
+  @override
+  Future<bool> biometricEnrolled(String path) async => _biometricSecrets.containsKey(path);
+
+  @override
+  Future<void> biometricDisable(String path) async {
+    _biometricSecrets.remove(path);
+  }
+
+  @override
+  Future<int> unlockWithBiometric(String path, String secretHex) async {
+    if (_biometricSecrets[path] != secretHex) {
+      throw StateError('invalid credentials');
+    }
+    final handle = _nextId++;
+    _sessionVault[handle] = path;
+    return handle;
+  }
 }

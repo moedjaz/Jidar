@@ -5,7 +5,7 @@ import 'models.dart';
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
 abstract class VaultBackend
-    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend {
+    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend, VaultBiometricBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -211,4 +211,12 @@ abstract class VaultLinkBackend {
   Future<Uint8List> linkThumbnail(int handle, String linkId);
   Future<String> getSetting(int handle, String key, String defaultValue);
   Future<void> setSetting(int handle, String key, String value);
+}
+
+/// Platform unlock keys (Windows Hello). The passphrase always remains valid.
+abstract class VaultBiometricBackend {
+  Future<String> biometricEnroll(int handle);
+  Future<bool> biometricEnrolled(String path);
+  Future<void> biometricDisable(String path);
+  Future<int> unlockWithBiometric(String path, String secretHex);
 }
