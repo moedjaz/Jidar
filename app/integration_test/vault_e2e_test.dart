@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -151,6 +152,10 @@ void main() {
     await PlatformBridge.setCaptureProtection(false);
     await PlatformBridge.setTrayEnabled(true);
     await PlatformBridge.setTrayEnabled(false);
+    final probe = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+    final decoded = await PlatformBridge.decodeImageToPng(Uint8List.fromList(probe));
+    expect(decoded, isNotNull);
+    expect(decoded!.length, greaterThan(8));
 
     final smart = await backend.createSmartFolder(
       handle,

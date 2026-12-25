@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 /// no network fetch and no external service is involved.
 enum PreviewKind {
   image,
+  heic,
   pdf,
   text,
   markdown,
@@ -33,7 +34,7 @@ PreviewKind previewKindFor(String name, String mimeType) {
       return PreviewKind.image;
     case 'heic':
     case 'heif':
-      return PreviewKind.none;
+      return PreviewKind.heic;
     case 'pdf':
       return PreviewKind.pdf;
     case 'md':
@@ -65,7 +66,6 @@ PreviewKind previewKindFor(String name, String mimeType) {
   if (mimeType.startsWith('image/')) return PreviewKind.image;
   if (mimeType == 'application/pdf') return PreviewKind.pdf;
   if (mimeType.startsWith('text/')) return PreviewKind.text;
-  if (ext == 'heic' || ext == 'heif') return PreviewKind.none;
   return PreviewKind.none;
 }
 

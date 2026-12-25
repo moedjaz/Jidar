@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show MethodChannel;
 
@@ -78,6 +79,19 @@ class PlatformBridge {
     try {
       await _channel.invokeMethod<void>('helloRemove', {'vaultPath': vaultPath});
     } catch (_) {}
+  }
+
+  /// Decodes an image (HEIC/HEIF when the Windows HEIF extensions are installed)
+  /// to PNG bytes using the Windows Imaging Component. Null when unsupported.
+  static Future<Uint8List?> decodeImageToPng(Uint8List bytes) async {
+    if (!supported) return null;
+    try {
+      return await _channel
+          .invokeMethod<Uint8List>('decodeImageToPng', {'bytes': bytes})
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Excludes the window from screen capture (Windows 10 2004+).
