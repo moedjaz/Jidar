@@ -2,7 +2,10 @@ import 'dart:typed_data';
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
+
+import '../platform/platform_bridge.dart';
 
 import '../backend.dart';
 import '../models.dart';
@@ -19,7 +22,10 @@ class VaultController extends ChangeNotifier {
     required this.vaultPath,
     this.autoLockSeconds = 300,
     this.appearance = ThemeMode.system,
-  });
+  }) {
+    PlatformBridge.ensureInitialized();
+    PlatformBridge.onEvent = _onNativeEvent;
+  }
 
   final VaultBackend backend;
   final String vaultPath;
@@ -62,6 +68,15 @@ class VaultController extends ChangeNotifier {
   String _globalCollection = '';
   int _globalDays = 0;
   bool _globalFavouritesOnly = false;
+  int _clipboardClearSeconds = 30;
+  bool _hideFromCapture = false;
+  bool _expiryReminders = true;
+  bool _trayEnabled = false;
+  bool _helloEnrolled = false;
+  bool _helloAvailable = false;
+  Timer? _clipboardTimer;
+  String? _lastClipboard;
+  String? _lastExpiryNotice;
   List<SearchResult> _searchHits = [];
   StorageUsage? _usage;
 
@@ -113,6 +128,12 @@ class VaultController extends ChangeNotifier {
   String get globalCollection => _globalCollection;
   int get globalDays => _globalDays;
   bool get globalFavouritesOnly => _globalFavouritesOnly;
+  int get clipboardClearSeconds => _clipboardClearSeconds;
+  bool get hideFromCapture => _hideFromCapture;
+  bool get expiryReminders => _expiryReminders;
+  bool get trayEnabled => _trayEnabled;
+  bool get helloEnrolled => _helloEnrolled;
+  bool get helloAvailable => _helloAvailable;
 
   Set<String> tagsForItem(String itemType, String itemId) => _itemTags
       .where((t) => t.itemType == itemType && t.itemId == itemId)
@@ -127,7 +148,23 @@ class VaultController extends ChangeNotifier {
   Future<void> init() async {
     _hasVault = await backend.vaultExists(vaultPath);
     _initializing = false;
+    _helloAvailable = await PlatformBridge.helloAvailable();
+    if (_hasVault) {
+      try {
+        _helloEnrolled = await backend.biometricEnrolled(vaultPath) &&
+            await PlatformBridge.helloHasKey(vaultPath);
+      } catch (_) {
+        _helloEnrolled = false;
+      }
+    }
     notifyListeners();
+  }
+
+  /// Locks immediately when Windows locks the session or the machine sleeps/wakes.
+  void _onNativeEvent(String event) {
+    if (event == 'sessionLocked' || event == 'suspended' || event == 'resumed') {
+      if (_handle != null) lock();
+    }
   }
 
   void setError(String? message) {
@@ -318,6 +355,148 @@ class VaultController extends ChangeNotifier {
     _tags = await backend.listTags(handle, collection.id);
     _noteTags = await backend.listNoteTags(handle, collection.id);
     _usage = await backend.storageUsage(handle, collection.id);
+    _clipboardClearSeconds =
+        int.tryParse(await backend.getSetting(handle, 'clipboard_clear_seconds', '30')) ?? 30;
+    _hideFromCapture = (await backend.getSetting(handle, 'hide_from_capture', 'false')) == 'true';
+    _expiryReminders = (await backend.getSetting(handle, 'expiry_reminders', 'true')) != 'false';
+    _trayEnabled = (await backend.getSetting(handle, 'tray_enabled', 'false')) == 'true';
+    await PlatformBridge.setCaptureProtection(_hideFromCapture);
+    await PlatformBridge.setTrayEnabled(_trayEnabled);
+    await _maybeNotifyExpiry();
+  }
+
+  /// Copies text and arms the automatic clipboard clear (when enabled).
+  Future<void> copyToClipboard(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    _clipboardTimer?.cancel();
+    _lastClipboard = text;
+    if (_clipboardClearSeconds <= 0) return;
+    _clipboardTimer = Timer(Duration(seconds: _clipboardClearSeconds), _clearClipboardIfOurs);
+  }
+
+  Future<void> _clearClipboardIfOurs() async {
+    final expected = _lastClipboard;
+    _lastClipboard = null;
+    if (expected == null) return;
+    try {
+      final current = await Clipboard.getData(Clipboard.kTextPlain);
+      if (current?.text == expected) {
+        await Clipboard.setData(const ClipboardData(text: ''));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setClipboardClearSeconds(int seconds) async {
+    final handle = _handle;
+    if (handle == null) return;
+    _clipboardClearSeconds = seconds;
+    await backend.setSetting(handle, 'clipboard_clear_seconds', '$seconds');
+    notifyListeners();
+  }
+
+  Future<void> setHideFromCapture(bool enabled) async {
+    final handle = _handle;
+    if (handle == null) return;
+    _hideFromCapture = enabled;
+    await backend.setSetting(handle, 'hide_from_capture', enabled ? 'true' : 'false');
+    await PlatformBridge.setCaptureProtection(enabled);
+    notifyListeners();
+  }
+
+  Future<void> setExpiryReminders(bool enabled) async {
+    final handle = _handle;
+    if (handle == null) return;
+    _expiryReminders = enabled;
+    await backend.setSetting(handle, 'expiry_reminders', enabled ? 'true' : 'false');
+    notifyListeners();
+  }
+
+  Future<void> setTrayEnabled(bool enabled) async {
+    final handle = _handle;
+    if (handle == null) return;
+    _trayEnabled = enabled;
+    await backend.setSetting(handle, 'tray_enabled', enabled ? 'true' : 'false');
+    await PlatformBridge.setTrayEnabled(enabled);
+    notifyListeners();
+  }
+
+  Future<void> _maybeNotifyExpiry() async {
+    if (!_expiryReminders || !PlatformBridge.supported || _handle == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final soon = _expiringItems.where((i) => i.expiry > 0 && i.expiry - now <= 7 * 86400).toList();
+    if (soon.isEmpty) return;
+    final today = DateTime.now();
+    final stamp = '${today.year}-${today.month}-${today.day}';
+    if (_lastExpiryNotice == stamp) return;
+    _lastExpiryNotice = stamp;
+    final body = soon.length == 1
+        ? '“${soon.first.title}” is due soon.'
+        : '${soon.length} documents or secrets are due soon.';
+    await PlatformBridge.showToast('Jidar — expiring soon', body);
+  }
+
+  /// Enrols Windows Hello: creates the credential and stores the gated secret.
+  Future<String?> enrollHello() async {
+    final handle = _handle;
+    if (handle == null) return 'Unlock the vault first.';
+    if (!PlatformBridge.supported) return 'Windows Hello is only available on Windows.';
+    if (!await PlatformBridge.helloAvailable()) {
+      return 'Windows Hello is not set up on this Windows account.';
+    }
+    try {
+      final secret = await backend.biometricEnroll(handle);
+      final stored = await PlatformBridge.helloEnroll(
+        vaultPath,
+        secret,
+        PlatformBridge.entropyFor(vaultPath),
+      );
+      if (!stored) {
+        await backend.biometricDisable(vaultPath);
+        return 'Windows Hello enrolment failed. Nothing was changed.';
+      }
+      _helloEnrolled = true;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return _friendly(e);
+    }
+  }
+
+  Future<void> disableHello() async {
+    await PlatformBridge.helloRemove(vaultPath);
+    try {
+      await backend.biometricDisable(vaultPath);
+    } catch (_) {}
+    _helloEnrolled = false;
+    notifyListeners();
+  }
+
+  /// Unlocks using the Windows Hello-gated secret. Falls back to the passphrase
+  /// whenever the credential or stored key is missing or verification fails.
+  Future<bool> unlockWithHello() async {
+    _busy = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final secret = await PlatformBridge.helloUnlock(
+        vaultPath,
+        PlatformBridge.entropyFor(vaultPath),
+      );
+      if (secret == null || secret.isEmpty) {
+        _error = 'Windows Hello was cancelled or unavailable. Use your passphrase.';
+        _busy = false;
+        notifyListeners();
+        return false;
+      }
+      _handle = await backend.unlockWithBiometric(vaultPath, secret);
+      await _afterUnlock();
+      return true;
+    } catch (_) {
+      _error = 'Windows Hello could not unlock this vault. Use your passphrase.';
+      _busy = false;
+      notifyListeners();
+      return false;
+    }
   }
 
   Future<void> createCollection(String name, String icon, String colour) async {

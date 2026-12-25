@@ -1191,3 +1191,46 @@ pub fn run_smart_folder(handle: u64, smart_folder_id: String) -> Result<Vec<Brid
     with_session(handle, |s| s.run_smart_folder(&smart_folder_id))
         .map(|hits| hits.into_iter().map(to_bridge_global).collect())
 }
+
+fn with_session_mut<T>(
+    handle: u64,
+    f: impl FnOnce(&mut Session) -> Result<T, JidarError>,
+) -> Result<T, String> {
+    let mut guard = registry()
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let session = guard
+        .get_mut(&handle)
+        .ok_or_else(|| "vault is locked".to_string())?;
+    f(session).map_err(err)
+}
+
+/// Creates (or replaces) the platform unlock wrap and returns its 32-byte secret as hex.
+/// The caller must gate this secret behind the OS user-presence check and store it
+/// protected by the OS (DPAPI on Windows).
+pub fn biometric_enroll(handle: u64) -> Result<String, String> {
+    with_session_mut(handle, |s| s.enroll_biometric())
+}
+
+/// True when the vault at `path` has a platform unlock wrap enrolled.
+pub fn biometric_enrolled(path: String) -> Result<bool, String> {
+    Vault::new(path).has_biometric().map_err(err)
+}
+
+/// Removes the platform unlock wrap. The passphrase and recovery phrase still work.
+pub fn biometric_disable(path: String) -> Result<(), String> {
+    Vault::new(path).disable_biometric().map_err(err)
+}
+
+/// Unlocks a vault with a platform unlock secret and returns a session handle.
+pub fn unlock_vault_with_biometric(path: String, secret_hex: String) -> Result<u64, String> {
+    let session = Vault::new(path)
+        .unlock_with_biometric(&secret_hex)
+        .map_err(err)?;
+    let handle = next_handle();
+    registry()
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?
+        .insert(handle, session);
+    Ok(handle)
+}

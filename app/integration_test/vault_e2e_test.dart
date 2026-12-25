@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:jidar/main.dart';
+import 'package:jidar/platform/platform_bridge.dart';
 import 'package:jidar/rust_backend.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -143,6 +144,13 @@ void main() {
     await backend.setSetting(handle, 'fetch_link_metadata', 'false');
     expect(await backend.getSetting(handle, 'fetch_link_metadata', 'true'), 'false');
     await backend.setSetting(handle, 'fetch_link_metadata', 'true');
+
+    // Native Windows bridge answers the Hello capability probe and capture toggle.
+    expect(await PlatformBridge.helloAvailable(), isA<bool>());
+    expect(await PlatformBridge.setCaptureProtection(true), isTrue);
+    await PlatformBridge.setCaptureProtection(false);
+    await PlatformBridge.setTrayEnabled(true);
+    await PlatformBridge.setTrayEnabled(false);
 
     final smart = await backend.createSmartFolder(
       handle,

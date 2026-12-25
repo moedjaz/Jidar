@@ -14,12 +14,22 @@ pub const BLOBS_DIR: &str = "blobs";
 
 pub const PURPOSE_PASSPHRASE: &[u8] = b"passphrase";
 pub const PURPOSE_RECOVERY: &[u8] = b"recovery";
+pub const PURPOSE_BIOMETRIC: &[u8] = b"biometric";
 
 /// One wrapped copy of the master key, with the KDF parameters that produced its KEK.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeyWrap {
     pub kdf: KdfParams,
     pub ciphertext: Vec<u8>,
+}
+
+
+/// A wrapped copy of the master key that a platform unlock key (for example a
+/// Windows Hello-gated secret) can open.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BiometricWrap {
+    pub ciphertext: Vec<u8>,
+    pub created_at: u64,
 }
 
 /// The plaintext vault header. Holds no secret: only salts and wrapped keys.
@@ -30,6 +40,8 @@ pub struct VaultHeader {
     pub created_at: u64,
     pub passphrase: KeyWrap,
     pub recovery: KeyWrap,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biometric: Option<BiometricWrap>,
 }
 
 impl VaultHeader {

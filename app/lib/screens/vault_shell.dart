@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1180,7 +1180,7 @@ class _VaultShellState extends State<VaultShell> {
       final opened = await launchUrl(Uri.parse(link.url), mode: LaunchMode.externalApplication);
       if (!opened) throw Exception('no handler');
     } catch (_) {
-      await Clipboard.setData(ClipboardData(text: link.url));
+      await c.copyToClipboard(link.url);
       if (context.mounted) _toast(context, 'Could not open the browser — link copied instead.');
     }
   }
@@ -1195,7 +1195,7 @@ class _VaultShellState extends State<VaultShell> {
           case 'open':
             await _openLink(context, link);
           case 'copy':
-            await Clipboard.setData(ClipboardData(text: link.url));
+            await c.copyToClipboard(link.url);
             if (context.mounted) _toast(context, 'Link copied.');
           case 'refresh':
             final error = await c.refreshLink(link.id);
@@ -1699,7 +1699,7 @@ class _VaultShellState extends State<VaultShell> {
         break;
       case 'copy-username':
         if (secret.username.isNotEmpty) {
-          await Clipboard.setData(ClipboardData(text: secret.username));
+          await c.copyToClipboard(secret.username);
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Username copied.')));
           }
@@ -1707,7 +1707,7 @@ class _VaultShellState extends State<VaultShell> {
         break;
       case 'copy-url':
         if (secret.url.isNotEmpty) {
-          await Clipboard.setData(ClipboardData(text: secret.url));
+          await c.copyToClipboard(secret.url);
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('URL copied.')));
           }
@@ -1777,7 +1777,7 @@ class _VaultShellState extends State<VaultShell> {
         actions: [
           TextButton(
             onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: value!));
+              await c.copyToClipboard(value!);
               if (context.mounted) Navigator.of(context).pop();
             },
             child: const Text('Copy'),
@@ -2578,6 +2578,87 @@ class _VaultShellState extends State<VaultShell> {
               onChanged: (v) => c.setFetchLinkMetadata(v),
             ),
             onTap: () => c.setFetchLinkMetadata(!c.fetchLinkMetadata),
+          ),
+          const SizedBox(height: 12),
+          Text('Protection on this PC', style: theme.textTheme.titleMedium),
+          ListTile(
+            key: const Key('hello-tile'),
+            leading: const Icon(Icons.fingerprint),
+            title: const Text('Unlock with Windows Hello'),
+            subtitle: Text(
+              !Platform.isWindows
+                  ? 'Available on Windows only.'
+                  : c.helloEnrolled
+                      ? 'Enrolled. Your passphrase and recovery phrase still work.'
+                      : 'Use Windows Hello (PIN, fingerprint or face) to unlock this vault on this PC.',
+            ),
+            trailing: !Platform.isWindows
+                ? null
+                : TextButton(
+                    key: Key(c.helloEnrolled ? 'hello-disable' : 'hello-enable'),
+                    onPressed: () async {
+                      if (c.helloEnrolled) {
+                        await c.disableHello();
+                        if (context.mounted) _toast(context, 'Windows Hello unlock removed.');
+                      } else {
+                        final error = await c.enrollHello();
+                        if (context.mounted) {
+                          _toast(context, error ?? 'Windows Hello unlock enabled.');
+                        }
+                      }
+                    },
+                    child: Text(c.helloEnrolled ? 'Disable' : 'Enable'),
+                  ),
+          ),
+          ListTile(
+            key: const Key('clipboard-clear-tile'),
+            leading: const Icon(Icons.content_paste_off_outlined),
+            title: const Text('Clear clipboard after copy'),
+            subtitle: const Text('Clears only if the clipboard still holds what Jidar copied.'),
+            trailing: DropdownButton<int>(
+              key: const Key('clipboard-clear-seconds'),
+              value: c.clipboardClearSeconds,
+              underline: const SizedBox.shrink(),
+              items: const [
+                DropdownMenuItem(value: 0, child: Text('Never')),
+                DropdownMenuItem(value: 30, child: Text('30 s')),
+                DropdownMenuItem(value: 60, child: Text('60 s')),
+                DropdownMenuItem(value: 120, child: Text('2 min')),
+              ],
+              onChanged: (v) {
+                if (v != null) c.setClipboardClearSeconds(v);
+              },
+            ),
+          ),
+          ListTile(
+            key: const Key('capture-protection-tile'),
+            leading: const Icon(Icons.visibility_off_outlined),
+            title: const Text('Hide window from screen capture'),
+            subtitle: const Text('Blocks most screenshots and screen shares on Windows 10 2004+.'),
+            trailing: Switch(
+              value: c.hideFromCapture,
+              onChanged: (v) => c.setHideFromCapture(v),
+            ),
+          ),
+          ListTile(
+            key: const Key('expiry-reminders-tile'),
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Expiry reminders'),
+            subtitle: const Text('Local Windows notifications when documents or secrets are due soon.'),
+            trailing: Switch(
+              value: c.expiryReminders,
+              onChanged: (v) => c.setExpiryReminders(v),
+            ),
+          ),
+          ListTile(
+            key: const Key('tray-tile'),
+            leading: const Icon(Icons.minimize_outlined),
+            title: const Text('Keep running in the tray'),
+            subtitle: const Text('Closing the window hides Jidar to the notification area.'),
+            trailing: Switch(
+              value: c.trayEnabled,
+              onChanged: (v) => c.setTrayEnabled(v),
+            ),
           ),
           const SizedBox(height: 12),
           Text('Backup', style: theme.textTheme.titleMedium),

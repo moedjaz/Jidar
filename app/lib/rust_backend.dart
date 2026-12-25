@@ -794,4 +794,17 @@ class RustVaultBackend implements VaultBackend {
       (await rust.runSmartFolder(handle: _h(handle), smartFolderId: smartFolderId))
           .map(_globalHit)
           .toList();
+
+  @override
+  Future<String> biometricEnroll(int handle) => rust.biometricEnroll(handle: _h(handle));
+
+  @override
+  Future<bool> biometricEnrolled(String path) => rust.biometricEnrolled(path: path);
+
+  @override
+  Future<void> biometricDisable(String path) => rust.biometricDisable(path: path);
+
+  @override
+  Future<int> unlockWithBiometric(String path, String secretHex) async =>
+      (await rust.unlockVaultWithBiometric(path: path, secretHex: secretHex)).toInt();
 }

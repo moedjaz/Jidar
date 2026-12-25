@@ -266,3 +266,25 @@ mod tests {
         assert!(params.derive_kek("x").is_ok());
     }
 }
+
+/// Decodes a lowercase or uppercase hex string into bytes.
+pub fn hex_decode(input: &str) -> crate::error::Result<Vec<u8>> {
+    let trimmed = input.trim();
+    if trimmed.len() % 2 != 0 {
+        return Err(crate::error::JidarError::Crypto("invalid hex".into()));
+    }
+    let bytes = trimmed.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut i = 0;
+    while i < bytes.len() {
+        let hi = (bytes[i] as char)
+            .to_digit(16)
+            .ok_or_else(|| crate::error::JidarError::Crypto("invalid hex".into()))?;
+        let lo = (bytes[i + 1] as char)
+            .to_digit(16)
+            .ok_or_else(|| crate::error::JidarError::Crypto("invalid hex".into()))?;
+        out.push(((hi << 4) | lo) as u8);
+        i += 2;
+    }
+    Ok(out)
+}

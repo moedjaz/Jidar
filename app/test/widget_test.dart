@@ -1,6 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jidar/fake_backend.dart';
 import 'package:jidar/main.dart';
+import 'package:jidar/platform/platform_bridge.dart';
+import 'package:jidar/state/vault_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _phraseWords = [
@@ -10,6 +13,16 @@ const _phraseWords = [
 ];
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('jidar/platform'), (call) async {
+      if (call.method == 'helloAvailable' || call.method == 'helloHasKey') return false;
+      if (call.method == 'setCaptureProtection') return false;
+      return null;
+    });
+  });
+
   testWidgets('unlock screen shows an error for a wrong passphrase and unlocks', (tester) async {
     final backend = FakeVaultBackend();
     await backend.createVault('vault', 'correct-secret');
@@ -410,6 +423,142 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('note-body')), findsNothing);
     expect(find.textContaining('Shopping list'), findsWidgets);
+  });
+
+  testWidgets('inactivity timer fires and native session lock locks the vault', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final controller = VaultController(backend: backend, vaultPath: 'vault', autoLockSeconds: 2);
+    await controller.init();
+    expect(await controller.unlock('correct-secret'), isTrue);
+    expect(controller.unlocked, isTrue);
+
+    await tester.pump(const Duration(seconds: 3));
+    expect(controller.unlocked, isFalse);
+
+    expect(await controller.unlock('correct-secret'), isTrue);
+    PlatformBridge.onEvent?.call('sessionLocked');
+    await tester.pump();
+    expect(controller.unlocked, isFalse);
+
+    expect(await controller.unlock('correct-secret'), isTrue);
+    PlatformBridge.onEvent?.call('resumed');
+    await tester.pump();
+    expect(controller.unlocked, isFalse);
+    controller.dispose();
+  });
+
+  testWidgets('clipboard auto-clear only clears when the clipboard still holds our text', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    String? clipboardText;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+        return null;
+      }
+      if (call.method == 'Clipboard.getData') {
+        return {'text': clipboardText};
+      }
+      return null;
+    });
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    await controller.init();
+    await controller.unlock('correct-secret');
+    expect(controller.clipboardClearSeconds, 30);
+
+    await controller.copyToClipboard('top-secret');
+    expect(clipboardText, 'top-secret');
+    await tester.pump(const Duration(seconds: 31));
+    expect(clipboardText, '');
+
+    await controller.copyToClipboard('another-secret');
+    clipboardText = 'user copied something else';
+    await tester.pump(const Duration(seconds: 31));
+    expect(clipboardText, 'user copied something else');
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
+    controller.dispose();
+  });
+
+  testWidgets('Windows Hello unlock uses the enrolled secret and shows on the unlock screen', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final handle = await backend.unlock('vault', 'correct-secret');
+    final secret = await backend.biometricEnroll(handle);
+    await backend.lock(handle);
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('jidar/platform'), (call) async {
+      if (call.method == 'helloAvailable' || call.method == 'helloHasKey') return true;
+      if (call.method == 'helloUnlock') return secret;
+      if (call.method == 'setCaptureProtection') return false;
+      return null;
+    });
+
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('unlock-hello')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('unlock-hello')));
+    await tester.pumpAndSettle();
+    expect(find.text('Collections'), findsOneWidget);
+
+    // Restore the default mock for later tests.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('jidar/platform'), (call) async {
+      if (call.method == 'helloAvailable' || call.method == 'helloHasKey') return false;
+      if (call.method == 'setCaptureProtection') return false;
+      return null;
+    });
+  });
+
+  testWidgets('security settings persist clipboard, capture and reminder toggles', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('section-settings')));
+    await tester.tap(find.byKey(const Key('section-settings')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('hello-tile')), findsOneWidget);
+    Future<void> reveal(Key key) async {
+      for (var i = 0; i < 10 && find.byKey(key).evaluate().isEmpty; i++) {
+        await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byKey(key), findsOneWidget);
+    }
+
+    await reveal(const Key('capture-protection-tile'));
+    await tester.tap(find.byKey(const Key('capture-protection-tile')));
+    await tester.pumpAndSettle();
+
+    await reveal(const Key('expiry-reminders-tile'));
+    await tester.tap(find.byKey(const Key('expiry-reminders-tile')));
+    await tester.pumpAndSettle();
+
+    await reveal(const Key('tray-tile'));
+    await tester.tap(find.byKey(const Key('tray-tile')));
+    await tester.pumpAndSettle();
+
+    await reveal(const Key('clipboard-clear-seconds'));
+    await tester.tap(find.byKey(const Key('clipboard-clear-seconds')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('60 s').last);
+    await tester.pumpAndSettle();
+    expect(find.text('60 s'), findsWidgets);
   });
 }
 
