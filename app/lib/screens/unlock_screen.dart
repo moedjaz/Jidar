@@ -92,7 +92,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
                     key: const Key('unlock-hello'),
                     onPressed: controller.busy ? null : () => controller.unlockWithHello(),
                     icon: const Icon(Icons.fingerprint),
-                    label: const Text('Unlock with Windows Hello'),
+                    label: Text('Unlock with ${controller.biometricLabel}'),
                   ),
                   const SizedBox(height: 8),
                 ],

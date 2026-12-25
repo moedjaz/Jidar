@@ -37,6 +37,14 @@ class _VaultShellState extends State<VaultShell> {
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) {
+        final narrow = MediaQuery.sizeOf(context).width < 720;
+        final body = _dragging
+            ? Container(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                alignment: Alignment.center,
+                child: const Text('Drop files to import them into this collection'),
+              )
+            : _sectionContent(context);
         return CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => _quickOpen(context),
@@ -44,26 +52,131 @@ class _VaultShellState extends State<VaultShell> {
           },
           child: Focus(
             autofocus: true,
-            child: Scaffold(
-              body: Row(
-                children: [
-                  _Sidebar(controller: c, onLock: () => c.lock()),
-                  const VerticalDivider(width: 1),
-                  Expanded(
-                    child: _dragging
-                        ? Container(
-                            color: Theme.of(context).colorScheme.primaryContainer,
-                            alignment: Alignment.center,
-                            child: const Text('Drop files to import them into this collection'),
-                          )
-                        : _sectionContent(context),
+            child: narrow
+                ? _mobileScaffold(context, body)
+                : Scaffold(
+                    body: Row(
+                      children: [
+                        _Sidebar(controller: c, onLock: () => c.lock()),
+                        const VerticalDivider(width: 1),
+                        Expanded(child: body),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-            ),
           ),
         );
       },
+    );
+  }
+
+  Widget _mobileScaffold(BuildContext context, Widget body) {
+    const primary = [
+      VaultSection.files,
+      VaultSection.notes,
+      VaultSection.documents,
+      VaultSection.links,
+    ];
+    final index = primary.indexOf(c.section);
+    return Scaffold(
+      appBar: AppBar(
+        title: PopupMenuButton<String>(
+          key: const Key('mobile-collection-menu'),
+          tooltip: 'Switch collection',
+          onSelected: (id) => c.selectCollection(id),
+          itemBuilder: (_) => [
+            for (final col in c.collections)
+              PopupMenuItem(value: col.id, child: Text(col.name)),
+          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.folder_outlined, size: 18),
+              const SizedBox(width: 6),
+              Text(c.currentCollection?.name ?? 'Jidar'),
+            ],
+          ),
+        ),
+        actions: [
+          IconButton(
+            key: const Key('mobile-search'),
+            tooltip: 'Search',
+            icon: const Icon(Icons.search),
+            onPressed: () => c.selectSection(VaultSection.search),
+          ),
+          IconButton(
+            key: const Key('mobile-more'),
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert),
+            onPressed: () => _showMoreSheet(context),
+          ),
+        ],
+      ),
+      body: body,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: index < 0 ? 0 : index,
+        onDestinationSelected: (i) => c.selectSection(primary[i]),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.folder_outlined), label: 'Files'),
+          NavigationDestination(icon: Icon(Icons.sticky_note_2_outlined), label: 'Notes'),
+          NavigationDestination(icon: Icon(Icons.badge_outlined), label: 'Documents'),
+          NavigationDestination(icon: Icon(Icons.link_outlined), label: 'Links'),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showMoreSheet(BuildContext context) async {
+    const more = [
+      (VaultSection.secrets, Icons.key_outlined, 'Secrets'),
+      (VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
+      (VaultSection.smart, Icons.filter_alt_outlined, 'Smart folders'),
+      (VaultSection.recent, Icons.history, 'Recently added'),
+      (VaultSection.favourites, Icons.star_outline, 'Favourites'),
+      (VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
+      (VaultSection.search, Icons.search, 'Search'),
+      (VaultSection.settings, Icons.settings_outlined, 'Settings'),
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              key: const Key('mobile-new-collection'),
+              leading: const Icon(Icons.create_new_folder_outlined),
+              title: const Text('New collection'),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                final name = await _promptText(context, title: 'New collection', label: 'Collection name');
+                if (name == null || name.trim().isEmpty) return;
+                if (!context.mounted) return;
+                await c.createCollection(name.trim(), 'lock', jidarColours[c.collections.length % jidarColours.length]);
+              },
+            ),
+            for (final entry in more)
+              ListTile(
+                key: Key('mobile-section-${entry.$1.name}'),
+                leading: Icon(entry.$2),
+                title: Text(entry.$3),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  c.selectSection(entry.$1);
+                },
+              ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('mobile-lock'),
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('Lock vault'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                c.lock();
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2612,30 +2725,33 @@ class _VaultShellState extends State<VaultShell> {
             onTap: () => c.setFetchLinkMetadata(!c.fetchLinkMetadata),
           ),
           const SizedBox(height: 12),
-          Text('Protection on this PC', style: theme.textTheme.titleMedium),
+          Text(Platform.isAndroid ? 'Protection on this device' : 'Protection on this PC',
+              style: theme.textTheme.titleMedium),
           ListTile(
             key: const Key('hello-tile'),
             leading: const Icon(Icons.fingerprint),
-            title: const Text('Unlock with Windows Hello'),
+            title: Text('Unlock with ${c.biometricLabel}'),
             subtitle: Text(
-              !Platform.isWindows
-                  ? 'Available on Windows only.'
+              !c.biometricSupported
+                  ? 'Available on Windows and Android only.'
                   : c.helloEnrolled
                       ? 'Enrolled. Your passphrase and recovery phrase still work.'
-                      : 'Use Windows Hello (PIN, fingerprint or face) to unlock this vault on this PC.',
+                      : Platform.isAndroid
+                          ? 'Use your fingerprint or face, backed by the Android Keystore, to unlock this vault.'
+                          : 'Use Windows Hello (PIN, fingerprint or face) to unlock this vault on this PC.',
             ),
-            trailing: !Platform.isWindows
+            trailing: !c.biometricSupported
                 ? null
                 : TextButton(
                     key: Key(c.helloEnrolled ? 'hello-disable' : 'hello-enable'),
                     onPressed: () async {
                       if (c.helloEnrolled) {
                         await c.disableHello();
-                        if (context.mounted) _toast(context, 'Windows Hello unlock removed.');
+                        if (context.mounted) _toast(context, '${c.biometricLabel} removed.');
                       } else {
                         final error = await c.enrollHello();
                         if (context.mounted) {
-                          _toast(context, error ?? 'Windows Hello unlock enabled.');
+                          _toast(context, error ?? '${c.biometricLabel} enabled.');
                         }
                       }
                     },

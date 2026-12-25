@@ -560,5 +560,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('60 s'), findsWidgets);
   });
+
+  testWidgets('narrow layout uses bottom navigation and the more sheet', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byKey(const Key('new-collection-button')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('mobile-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('mobile-new-collection')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Work');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Work'), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('mobile-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('mobile-section-settings')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('hello-tile')), findsOneWidget);
+
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Links')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('add-link-button')), findsOneWidget);
+  });
 }
 

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'dart:async';
@@ -5,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../platform/android_bridge.dart';
 import '../platform/platform_bridge.dart';
 
 import '../backend.dart';
@@ -135,6 +137,11 @@ class VaultController extends ChangeNotifier {
   bool get helloEnrolled => _helloEnrolled;
   bool get helloAvailable => _helloAvailable;
 
+  /// True on platforms with a system biometric/Hello unlock (Windows, Android).
+  bool get biometricSupported => Platform.isWindows || Platform.isAndroid;
+  String get biometricLabel => Platform.isWindows ? 'Windows Hello' : 'Biometric unlock';
+  bool get biometricEnrolled => _helloEnrolled;
+
   Set<String> tagsForItem(String itemType, String itemId) => _itemTags
       .where((t) => t.itemType == itemType && t.itemId == itemId)
       .map((t) => t.tagId)
@@ -148,11 +155,15 @@ class VaultController extends ChangeNotifier {
   Future<void> init() async {
     _hasVault = await backend.vaultExists(vaultPath);
     _initializing = false;
-    _helloAvailable = await PlatformBridge.helloAvailable();
+    _helloAvailable = Platform.isAndroid
+        ? await AndroidBridge.biometricAvailable()
+        : await PlatformBridge.helloAvailable();
     if (_hasVault) {
       try {
-        _helloEnrolled = await backend.biometricEnrolled(vaultPath) &&
-            await PlatformBridge.helloHasKey(vaultPath);
+        final hasNativeKey = Platform.isAndroid
+            ? await AndroidBridge.biometricHasKey(vaultPath)
+            : await PlatformBridge.helloHasKey(vaultPath);
+        _helloEnrolled = await backend.biometricEnrolled(vaultPath) && hasNativeKey;
       } catch (_) {
         _helloEnrolled = false;
       }
@@ -241,6 +252,12 @@ class VaultController extends ChangeNotifier {
     _collections = await backend.listCollections(_handle!);
     _current = _collections.isEmpty ? null : _collections.first;
     await _loadCurrent();
+    if (Platform.isAndroid) {
+      final shared = await AndroidBridge.takeSharedText();
+      if (shared != null && shared.isNotEmpty && _current != null) {
+        await addLink(shared);
+      }
+    }
     _busy = false;
     _resetAutoLock();
     notifyListeners();
@@ -408,6 +425,9 @@ class VaultController extends ChangeNotifier {
     if (handle == null) return;
     _expiryReminders = enabled;
     await backend.setSetting(handle, 'expiry_reminders', enabled ? 'true' : 'false');
+    if (enabled && Platform.isAndroid) {
+      await AndroidBridge.requestNotificationPermission();
+    }
     notifyListeners();
   }
 
@@ -421,7 +441,8 @@ class VaultController extends ChangeNotifier {
   }
 
   Future<void> _maybeNotifyExpiry() async {
-    if (!_expiryReminders || !PlatformBridge.supported || _handle == null) return;
+    if (!_expiryReminders || _handle == null) return;
+    if (!PlatformBridge.supported && !AndroidBridge.supported) return;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final soon = _expiringItems.where((i) => i.expiry > 0 && i.expiry - now <= 7 * 86400).toList();
     if (soon.isEmpty) return;
@@ -432,27 +453,45 @@ class VaultController extends ChangeNotifier {
     final body = soon.length == 1
         ? '“${soon.first.title}” is due soon.'
         : '${soon.length} documents or secrets are due soon.';
-    await PlatformBridge.showToast('Jidar — expiring soon', body);
+    if (Platform.isAndroid) {
+      await AndroidBridge.notify('Jidar — expiring soon', body);
+    } else {
+      await PlatformBridge.showToast('Jidar — expiring soon', body);
+    }
   }
 
   /// Enrols Windows Hello: creates the credential and stores the gated secret.
   Future<String?> enrollHello() async {
     final handle = _handle;
     if (handle == null) return 'Unlock the vault first.';
-    if (!PlatformBridge.supported) return 'Windows Hello is only available on Windows.';
-    if (!await PlatformBridge.helloAvailable()) {
-      return 'Windows Hello is not set up on this Windows account.';
+    if (!Platform.isWindows && !Platform.isAndroid) {
+      return 'Biometric unlock is not available on this platform.';
     }
     try {
-      final secret = await backend.biometricEnroll(handle);
-      final stored = await PlatformBridge.helloEnroll(
-        vaultPath,
-        secret,
-        PlatformBridge.entropyFor(vaultPath),
-      );
-      if (!stored) {
-        await backend.biometricDisable(vaultPath);
-        return 'Windows Hello enrolment failed. Nothing was changed.';
+      if (Platform.isAndroid) {
+        if (!await AndroidBridge.biometricAvailable()) {
+          return 'Set up a fingerprint or face unlock in Android settings first.';
+        }
+        final secret = await backend.biometricEnroll(handle);
+        final stored = await AndroidBridge.biometricEnroll(vaultPath, secret);
+        if (!stored) {
+          await backend.biometricDisable(vaultPath);
+          return 'Biometric enrolment was cancelled or failed. Nothing was changed.';
+        }
+      } else {
+        if (!await PlatformBridge.helloAvailable()) {
+          return 'Windows Hello is not set up on this Windows account.';
+        }
+        final secret = await backend.biometricEnroll(handle);
+        final stored = await PlatformBridge.helloEnroll(
+          vaultPath,
+          secret,
+          PlatformBridge.entropyFor(vaultPath),
+        );
+        if (!stored) {
+          await backend.biometricDisable(vaultPath);
+          return 'Windows Hello enrolment failed. Nothing was changed.';
+        }
       }
       _helloEnrolled = true;
       notifyListeners();
@@ -463,7 +502,11 @@ class VaultController extends ChangeNotifier {
   }
 
   Future<void> disableHello() async {
-    await PlatformBridge.helloRemove(vaultPath);
+    if (Platform.isAndroid) {
+      await AndroidBridge.biometricRemove(vaultPath);
+    } else {
+      await PlatformBridge.helloRemove(vaultPath);
+    }
     try {
       await backend.biometricDisable(vaultPath);
     } catch (_) {}
@@ -477,13 +520,13 @@ class VaultController extends ChangeNotifier {
     _busy = true;
     _error = null;
     notifyListeners();
+    final label = biometricLabel;
     try {
-      final secret = await PlatformBridge.helloUnlock(
-        vaultPath,
-        PlatformBridge.entropyFor(vaultPath),
-      );
+      final secret = Platform.isAndroid
+          ? await AndroidBridge.biometricUnlock(vaultPath)
+          : await PlatformBridge.helloUnlock(vaultPath, PlatformBridge.entropyFor(vaultPath));
       if (secret == null || secret.isEmpty) {
-        _error = 'Windows Hello was cancelled or unavailable. Use your passphrase.';
+        _error = '$label was cancelled or unavailable. Use your passphrase.';
         _busy = false;
         notifyListeners();
         return false;
@@ -492,7 +535,7 @@ class VaultController extends ChangeNotifier {
       await _afterUnlock();
       return true;
     } catch (_) {
-      _error = 'Windows Hello could not unlock this vault. Use your passphrase.';
+      _error = '$label could not unlock this vault. Use your passphrase.';
       _busy = false;
       notifyListeners();
       return false;
