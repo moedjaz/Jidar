@@ -11,7 +11,10 @@ abstract class VaultBackend
   Future<int> unlock(String path, String passphrase);
   Future<int> unlockWithRecovery(String path, String phrase);
   Future<void> lock(int handle);
-  Future<void> changePassphrase(int handle, String newPassphrase);
+  Future<void> changePassphrase(int handle, String currentPassphrase, String newPassphrase);
+  Future<void> resetPassphraseWithRecovery(int handle, String phrase, String newPassphrase);
+  Future<String> rotateRecoveryPhrase(int handle);
+  Future<bool> sessionUnlockedWithRecovery(int handle);
 
   Future<List<VaultCollection>> listCollections(int handle);
   Future<VaultCollection> createCollection(
@@ -215,8 +218,8 @@ abstract class VaultLinkBackend {
 
 /// Platform unlock keys (Windows Hello). The passphrase always remains valid.
 abstract class VaultBiometricBackend {
-  Future<String> biometricEnroll(int handle);
+  Future<Uint8List> biometricEnroll(int handle);
   Future<bool> biometricEnrolled(String path);
-  Future<void> biometricDisable(String path);
-  Future<int> unlockWithBiometric(String path, String secretHex);
+  Future<void> biometricDisable(int handle);
+  Future<int> unlockWithBiometric(String path, Uint8List secret);
 }

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.14.0-beta.2";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 552210346;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1558614221;
 
 // Section: executor
 
@@ -265,11 +265,11 @@ fn wire__crate__api__biometric_disable_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_handle = <u64>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::biometric_disable(api_path)?;
+                    let output_ok = crate::api::biometric_disable(api_handle)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -365,11 +365,16 @@ fn wire__crate__api__change_passphrase_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_handle = <u64>::sse_decode(&mut deserializer);
+            let api_current_passphrase = <String>::sse_decode(&mut deserializer);
             let api_new_passphrase = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::change_passphrase(api_handle, api_new_passphrase)?;
+                    let output_ok = crate::api::change_passphrase(
+                        api_handle,
+                        api_current_passphrase,
+                        api_new_passphrase,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2313,6 +2318,45 @@ fn wire__crate__api__rename_folder_impl(
         },
     )
 }
+fn wire__crate__api__reset_passphrase_with_recovery_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "reset_passphrase_with_recovery",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u64>::sse_decode(&mut deserializer);
+            let api_phrase = <String>::sse_decode(&mut deserializer);
+            let api_new_passphrase = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::reset_passphrase_with_recovery(
+                        api_handle,
+                        api_phrase,
+                        api_new_passphrase,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__restore_backup_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2594,6 +2638,39 @@ fn wire__crate__api__reveal_secret_impl(
         },
     )
 }
+fn wire__crate__api__rotate_recovery_phrase_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "rotate_recovery_phrase",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::rotate_recovery_phrase(api_handle)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__run_smart_folder_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2706,6 +2783,39 @@ fn wire__crate__api__search_global_impl(
                         api_updated_before,
                         api_favourites_only,
                     )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__session_unlocked_with_recovery_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "session_unlocked_with_recovery",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::session_unlocked_with_recovery(api_handle)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2838,12 +2948,11 @@ fn wire__crate__api__unlock_vault_with_biometric_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_path = <String>::sse_decode(&mut deserializer);
-            let api_secret_hex = <String>::sse_decode(&mut deserializer);
+            let api_secret = <Vec<u8>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok =
-                        crate::api::unlock_vault_with_biometric(api_path, api_secret_hex)?;
+                    let output_ok = crate::api::unlock_vault_with_biometric(api_path, api_secret)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3997,33 +4106,40 @@ fn pde_ffi_dispatcher_primary_impl(
         60 => wire__crate__api__rename_collection_impl(port, ptr, rust_vec_len, data_len),
         61 => wire__crate__api__rename_file_impl(port, ptr, rust_vec_len, data_len),
         62 => wire__crate__api__rename_folder_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
-        64 => {
+        63 => {
+            wire__crate__api__reset_passphrase_with_recovery_impl(port, ptr, rust_vec_len, data_len)
+        }
+        64 => wire__crate__api__restore_backup_impl(port, ptr, rust_vec_len, data_len),
+        65 => {
             wire__crate__api__restore_backup_with_recovery_impl(port, ptr, rust_vec_len, data_len)
         }
-        65 => wire__crate__api__restore_document_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__restore_file_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__restore_link_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__restore_note_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__restore_secret_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__run_smart_folder_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__search_global_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__storage_usage_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__unlock_vault_with_biometric_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__unlock_vault_with_recovery_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__update_document_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__update_link_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__update_note_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__update_secret_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__vault_exists_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__verify_backup_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__verify_backup_with_recovery_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__verify_file_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__restore_document_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__restore_file_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__restore_link_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__restore_note_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__restore_secret_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__reveal_secret_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__rotate_recovery_phrase_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__run_smart_folder_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__search_global_impl(port, ptr, rust_vec_len, data_len),
+        76 => {
+            wire__crate__api__session_unlocked_with_recovery_impl(port, ptr, rust_vec_len, data_len)
+        }
+        77 => wire__crate__api__set_setting_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__storage_usage_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__unlock_vault_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__unlock_vault_with_biometric_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__unlock_vault_with_recovery_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__update_collection_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__update_document_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__update_link_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__update_note_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__update_secret_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__vault_exists_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__verify_backup_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__verify_backup_with_recovery_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__verify_file_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

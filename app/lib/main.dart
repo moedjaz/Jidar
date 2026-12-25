@@ -29,18 +29,31 @@ class JidarApp extends StatefulWidget {
   State<JidarApp> createState() => _JidarAppState();
 }
 
-class _JidarAppState extends State<JidarApp> {
+class _JidarAppState extends State<JidarApp> with WidgetsBindingObserver {
   late final VaultController _controller;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = VaultController(backend: widget.backend, vaultPath: widget.vaultPath);
     _controller.init();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Leaving the app (backgrounding on Android, minimising or hiding on the
+    // desktop) locks the vault at once, independent of the inactivity timer.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      if (_controller.unlocked) _controller.lock();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }

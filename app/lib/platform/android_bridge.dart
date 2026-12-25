@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show MethodChannel;
 
@@ -8,6 +9,22 @@ class AndroidBridge {
   static const Duration _timeout = Duration(seconds: 3);
 
   static bool get supported => Platform.isAndroid;
+
+  /// Called when another app shares text into Jidar while it is running.
+  static void Function(String text)? onSharedText;
+  static bool _handlerInstalled = false;
+
+  static void ensureInitialized() {
+    if (_handlerInstalled || !supported) return;
+    _handlerInstalled = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'sharedText') {
+        final text = call.arguments;
+        if (text is String) onSharedText?.call(text);
+      }
+      return null;
+    });
+  }
 
   static Future<bool> biometricAvailable() async {
     if (!supported) return false;
@@ -30,14 +47,15 @@ class AndroidBridge {
     }
   }
 
-  /// Shows the BiometricPrompt and encrypts [secretHex] with the Android
-  /// Keystore key (StrongBox where available).
-  static Future<bool> biometricEnroll(String vaultKey, String secretHex) async {
+  /// Shows the BiometricPrompt and encrypts [secret] with the Android
+  /// Keystore key (StrongBox where available). The secret is passed as bytes so
+  /// the caller can zeroize its copy.
+  static Future<bool> biometricEnroll(String vaultKey, Uint8List secret) async {
     if (!supported) return false;
     try {
       return await _channel.invokeMethod<bool>('biometricEnroll', {
             'vaultKey': vaultKey,
-            'secretHex': secretHex,
+            'secret': secret,
           }).timeout(const Duration(seconds: 120)) ??
           false;
     } catch (_) {
@@ -45,12 +63,12 @@ class AndroidBridge {
     }
   }
 
-  /// Prompts for biometrics and returns the decrypted 32-byte secret as hex.
-  static Future<String?> biometricUnlock(String vaultKey) async {
+  /// Prompts for biometrics and returns the decrypted 32-byte secret bytes.
+  static Future<Uint8List?> biometricUnlock(String vaultKey) async {
     if (!supported) return null;
     try {
       return await _channel
-          .invokeMethod<String>('biometricUnlock', {'vaultKey': vaultKey})
+          .invokeMethod<Uint8List>('biometricUnlock', {'vaultKey': vaultKey})
           .timeout(const Duration(seconds: 120));
     } catch (_) {
       return null;

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.app.Notification
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -19,6 +20,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -36,12 +38,11 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class MainActivity : FlutterFragmentActivity() {
     private val channelName = "jidar/android"
-    private val keyAlias = "jidar_biometric_unlock_v1"
     private val prefsName = "jidar_biometric"
     private val notificationChannelId = "jidar_expiry"
     private var channel: MethodChannel? = null
     private var pendingResult: MethodChannel.Result? = null
-    private var pendingSecretHex: String? = null
+    private var pendingSecret: ByteArray? = null
     private var pendingVaultKey: String? = null
     private var lastSharedText: String? = null
 
@@ -88,7 +89,7 @@ class MainActivity : FlutterFragmentActivity() {
                     prefs().contains(storedKeyName(call.argument<String>("vaultKey") ?: "")),
                 )
                 "biometricEnroll" -> enrollBiometric(
-                    call.argument<String>("secretHex") ?: "",
+                    call.argument<ByteArray>("secret") ?: ByteArray(0),
                     call.argument<String>("vaultKey") ?: "",
                     result,
                 )
@@ -118,7 +119,16 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun storedKeyName(vaultKey: String) = "bio_${vaultKey.hashCode()}"
+    /// Both the prefs key and the Keystore alias are derived per vault, so two
+    /// vaults never share or delete each other's key material.
+    private fun sha256Hex(value: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun storedKeyName(vaultKey: String) = "bio_" + sha256Hex(vaultKey).take(32)
+
+    private fun vaultKeyAlias(vaultKey: String) = "jidar_bio_v1_" + sha256Hex(vaultKey).take(24)
 
     private fun biometricAvailable(): Boolean =
         BiometricManager.from(this).canAuthenticate(
@@ -130,13 +140,14 @@ class MainActivity : FlutterFragmentActivity() {
         return packageManager.hasSystemFeature("android.hardware.strongbox_keystore")
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(vaultKey: String): SecretKey {
+        val alias = vaultKeyAlias(vaultKey)
         val store = keyStore()
-        (store.getEntry(keyAlias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (store.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator =
             KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val builder = KeyGenParameterSpec.Builder(
-            keyAlias,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -155,7 +166,7 @@ class MainActivity : FlutterFragmentActivity() {
             } catch (_: Exception) {
                 // StrongBox unavailable for this key type: fall back to TEE-backed keystore.
                 val fallback = KeyGenParameterSpec.Builder(
-                    keyAlias,
+                    alias,
                     KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
                 )
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -182,45 +193,54 @@ class MainActivity : FlutterFragmentActivity() {
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
-    private fun enrollBiometric(secretHex: String, vaultKey: String, result: MethodChannel.Result) {
-        if (!biometricAvailable()) {
+    private fun wipe(bytes: ByteArray?) {
+        bytes?.fill(0)
+    }
+
+    private fun enrollBiometric(secret: ByteArray, vaultKey: String, result: MethodChannel.Result) {
+        if (!biometricAvailable() || secret.size != 32) {
+            wipe(secret)
             result.success(false)
             return
         }
         try {
-            val key = getOrCreateKey()
+            val key = getOrCreateKey(vaultKey)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
             pendingResult = result
-            pendingSecretHex = secretHex
+            pendingSecret = secret
             pendingVaultKey = vaultKey
             val prompt = BiometricPrompt(
                 this,
                 ContextCompat.getMainExecutor(this),
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult) {
+                        val pending = pendingSecret
                         try {
                             val c = authResult.cryptoObject?.cipher ?: cipher
-                            val encrypted = c.doFinal(secretHex.toByteArray(Charsets.UTF_8))
+                            val encrypted = c.doFinal(pending ?: ByteArray(0))
                             val payload = Base64.getEncoder().encodeToString(c.iv + encrypted)
                             prefs().edit().putString(storedKeyName(vaultKey), payload).apply()
                             pendingResult?.success(true)
                         } catch (_: Exception) {
                             pendingResult?.success(false)
                         }
+                        wipe(pending)
                         pendingResult = null
-                        pendingSecretHex = null
+                        pendingSecret = null
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        wipe(pendingSecret)
                         pendingResult?.success(false)
                         pendingResult = null
-                        pendingSecretHex = null
+                        pendingSecret = null
                     }
                 },
             )
             prompt.authenticate(promptInfo("Enable biometric unlock"), BiometricPrompt.CryptoObject(cipher))
         } catch (_: Exception) {
+            wipe(secret)
             result.success(false)
         }
     }
@@ -239,7 +259,7 @@ class MainActivity : FlutterFragmentActivity() {
             }
             val iv = raw.copyOfRange(0, 12)
             val ciphertext = raw.copyOfRange(12, raw.size)
-            val key = (keyStore().getEntry(keyAlias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            val key = (keyStore().getEntry(vaultKeyAlias(vaultKey), null) as? KeyStore.SecretKeyEntry)?.secretKey
             if (key == null) {
                 removeBiometric(vaultKey)
                 result.success(null)
@@ -256,7 +276,12 @@ class MainActivity : FlutterFragmentActivity() {
                         try {
                             val c = authResult.cryptoObject?.cipher ?: cipher
                             val plain = c.doFinal(ciphertext)
-                            pendingResult?.success(String(plain, Charsets.UTF_8))
+                            if (plain.size == 32) {
+                                pendingResult?.success(plain)
+                            } else {
+                                wipe(plain)
+                                pendingResult?.success(null)
+                            }
                         } catch (_: Exception) {
                             pendingResult?.success(null)
                         }
@@ -282,7 +307,7 @@ class MainActivity : FlutterFragmentActivity() {
     private fun removeBiometric(vaultKey: String) {
         prefs().edit().remove(storedKeyName(vaultKey)).apply()
         try {
-            keyStore().deleteEntry(keyAlias)
+            keyStore().deleteEntry(vaultKeyAlias(vaultKey))
         } catch (_: Exception) {
         }
     }
@@ -294,7 +319,10 @@ class MainActivity : FlutterFragmentActivity() {
                 notificationChannelId,
                 "Expiry reminders",
                 NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply { description = "Local reminders for documents and secrets that expire soon" }
+            ).apply {
+                description = "Local reminders for documents and secrets that expire soon"
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
+            }
             manager.createNotificationChannel(channel)
         }
         val intent = Intent(this, MainActivity::class.java)
@@ -310,6 +338,10 @@ class MainActivity : FlutterFragmentActivity() {
             .setContentText(body)
             .setAutoCancel(true)
             .setContentIntent(pending)
+            // Never show reminder content on the lock screen or mirrored displays,
+            // and never let a notification service sync it off the device.
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setLocalOnly(true)
             .build()
         try {
             manager.notify(1001, notification)

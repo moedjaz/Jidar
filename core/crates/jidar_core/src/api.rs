@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::backup::{self, BackupInfo, BackupSummary};
 use crate::collections::Collection;
@@ -15,6 +15,7 @@ use crate::folders::Folder;
 use crate::notes::Note;
 use crate::search::SearchHit;
 use crate::tags::Tag;
+use crate::throttle;
 use crate::vault::{Session, Vault};
 
 #[derive(Clone, Debug)]
@@ -108,9 +109,14 @@ pub struct BridgeBackupSummary {
     pub backup_bytes: i64,
 }
 
-fn registry() -> &'static Mutex<HashMap<u64, Session>> {
-    static SESSIONS: OnceLock<Mutex<HashMap<u64, Session>>> = OnceLock::new();
+fn registry() -> &'static Mutex<HashMap<u64, Arc<Mutex<Session>>>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<u64, Arc<Mutex<Session>>>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn registry_lock() -> std::sync::MutexGuard<'static, HashMap<u64, Arc<Mutex<Session>>>> {
+    // A panic must never brick the vault: recover the registry if it was poisoned.
+    registry().lock().unwrap_or_else(|p| p.into_inner())
 }
 
 fn next_handle() -> u64 {
@@ -122,17 +128,22 @@ fn err(e: JidarError) -> String {
     e.to_string()
 }
 
+/// Looks up a session without holding the registry lock during the call.
+fn session(handle: u64) -> Result<Arc<Mutex<Session>>, String> {
+    let guard = registry_lock();
+    guard
+        .get(&handle)
+        .cloned()
+        .ok_or_else(|| "vault is locked".to_string())
+}
+
 fn with_session<T>(
     handle: u64,
-    f: impl FnOnce(&Session) -> Result<T, JidarError>,
+    f: impl FnOnce(&mut Session) -> Result<T, JidarError>,
 ) -> Result<T, String> {
-    let guard = registry()
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?;
-    let session = guard
-        .get(&handle)
-        .ok_or_else(|| "vault is locked".to_string())?;
-    f(session).map_err(err)
+    let session = session(handle)?;
+    let mut guard = session.lock().unwrap_or_else(|p| p.into_inner());
+    f(&mut guard).map_err(err)
 }
 
 fn to_bridge_collection(c: Collection) -> BridgeCollection {
@@ -199,50 +210,92 @@ pub fn create_vault(path: String, passphrase: String) -> Result<String, String> 
     Ok(phrase.to_string())
 }
 
+fn throttled<T>(
+    key: &str,
+    attempt: impl FnOnce() -> Result<T, JidarError>,
+) -> Result<T, JidarError> {
+    throttle::check(key)?;
+    match attempt() {
+        Ok(value) => {
+            throttle::record_success(key);
+            Ok(value)
+        }
+        Err(e) => {
+            if matches!(
+                e,
+                JidarError::InvalidCredentials | JidarError::InvalidRecoveryPhrase
+            ) {
+                throttle::record_failure(key);
+            }
+            Err(e)
+        }
+    }
+}
+
+fn register(session: Session) -> Result<u64, String> {
+    let handle = next_handle();
+    registry_lock().insert(handle, Arc::new(Mutex::new(session)));
+    Ok(handle)
+}
+
 /// Unlocks a vault with the passphrase and returns an opaque session handle.
 pub fn unlock_vault(path: String, passphrase: String) -> Result<u64, String> {
-    let session = Vault::new(path).unlock(&passphrase).map_err(err)?;
-    let handle = next_handle();
-    registry()
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?
-        .insert(handle, session);
-    Ok(handle)
+    let key = throttle::key(std::path::Path::new(&path));
+    let session = throttled(&key, || Vault::new(path).unlock(&passphrase)).map_err(err)?;
+    register(session)
 }
 
 /// Unlocks a vault with the 24-word recovery phrase and returns a session handle.
 pub fn unlock_vault_with_recovery(path: String, phrase: String) -> Result<u64, String> {
-    let session = Vault::new(path)
-        .unlock_with_recovery(&phrase)
-        .map_err(err)?;
-    let handle = next_handle();
-    registry()
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?
-        .insert(handle, session);
-    Ok(handle)
+    let key = throttle::key(std::path::Path::new(&path));
+    let session =
+        throttled(&key, || Vault::new(path).unlock_with_recovery(&phrase)).map_err(err)?;
+    register(session)
 }
 
 /// Locks a session: zeroizes its keys and drops the handle.
 pub fn lock_vault(handle: u64) -> Result<(), String> {
-    let mut guard = registry()
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?;
-    if let Some(session) = guard.get_mut(&handle) {
-        session.lock();
+    let session = registry_lock().remove(&handle);
+    if let Some(session) = session {
+        let mut guard = session.lock().unwrap_or_else(|p| p.into_inner());
+        guard.lock();
     }
-    guard.remove(&handle);
     Ok(())
 }
 
-pub fn change_passphrase(handle: u64, new_passphrase: String) -> Result<(), String> {
-    let mut guard = registry()
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?;
-    let session = guard
-        .get_mut(&handle)
-        .ok_or_else(|| "vault is locked".to_string())?;
-    session.change_passphrase(&new_passphrase).map_err(err)
+/// Changes the passphrase after verifying the current one against the vault header.
+pub fn change_passphrase(
+    handle: u64,
+    current_passphrase: String,
+    new_passphrase: String,
+) -> Result<(), String> {
+    with_session(handle, |s| {
+        s.verify_passphrase(&current_passphrase)?;
+        s.change_passphrase(&new_passphrase)
+    })
+}
+
+/// Resets the passphrase for a session that was opened with the recovery
+/// phrase, after re-verifying that phrase.
+pub fn reset_passphrase_with_recovery(
+    handle: u64,
+    phrase: String,
+    new_passphrase: String,
+) -> Result<(), String> {
+    with_session(handle, |s| {
+        s.verify_recovery_phrase(&phrase)?;
+        s.change_passphrase(&new_passphrase)
+    })
+}
+
+/// True when this session was opened with the recovery phrase.
+pub fn session_unlocked_with_recovery(handle: u64) -> Result<bool, String> {
+    with_session(handle, |s| Ok(s.unlocked_with_recovery()))
+}
+
+/// Issues a fresh recovery phrase and invalidates the previous one.
+pub fn rotate_recovery_phrase(handle: u64) -> Result<String, String> {
+    with_session(handle, |s| s.rotate_recovery_phrase().map(|p| p.to_string()))
 }
 
 pub fn list_collections(handle: u64) -> Result<Vec<BridgeCollection>, String> {
@@ -694,7 +747,10 @@ pub fn update_secret(
 
 /// Re-authenticates with the passphrase and returns the secret's plaintext value.
 pub fn reveal_secret(handle: u64, secret_id: String, passphrase: String) -> Result<String, String> {
-    with_session(handle, |s| s.reveal_secret(&secret_id, &passphrase))
+    with_session(handle, |s| {
+        let key = format!("{}#reveal", throttle::key(s.vault_dir()));
+        throttled(&key, || s.reveal_secret(&secret_id, &passphrase))
+    })
 }
 
 pub fn delete_secret(handle: u64, secret_id: String) -> Result<(), String> {
@@ -1047,8 +1103,21 @@ pub fn update_link(
 }
 
 /// Fetches metadata for a link over the network (the only network path in Jidar).
+/// The download runs outside the session lock so the vault stays responsive and
+/// can be locked while it is in flight.
 pub fn enrich_link(handle: u64, link_id: String) -> Result<BridgeLink, String> {
-    with_session(handle, |s| s.enrich_link(&link_id)).map(to_bridge_link)
+    let (kind, url) = with_session(handle, |s| s.enrichment_target(&link_id))?;
+    let fetched = crate::fetch::fetch_link_preview(&kind, &url);
+    match fetched {
+        Ok((metadata, thumbnail)) => {
+            with_session(handle, |s| s.apply_enrichment(&link_id, metadata, thumbnail))
+                .map(to_bridge_link)
+        }
+        Err(e) => {
+            let _ = with_session(handle, |s| s.mark_link_failed(&link_id));
+            Err(err(e))
+        }
+    }
 }
 
 pub fn delete_link(handle: u64, link_id: String) -> Result<(), String> {
@@ -1192,24 +1261,12 @@ pub fn run_smart_folder(handle: u64, smart_folder_id: String) -> Result<Vec<Brid
         .map(|hits| hits.into_iter().map(to_bridge_global).collect())
 }
 
-fn with_session_mut<T>(
-    handle: u64,
-    f: impl FnOnce(&mut Session) -> Result<T, JidarError>,
-) -> Result<T, String> {
-    let mut guard = registry()
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?;
-    let session = guard
-        .get_mut(&handle)
-        .ok_or_else(|| "vault is locked".to_string())?;
-    f(session).map_err(err)
-}
-
-/// Creates (or replaces) the platform unlock wrap and returns its 32-byte secret as hex.
-/// The caller must gate this secret behind the OS user-presence check and store it
-/// protected by the OS (DPAPI on Windows).
-pub fn biometric_enroll(handle: u64) -> Result<String, String> {
-    with_session_mut(handle, |s| s.enroll_biometric())
+/// Creates (or replaces) the platform unlock wrap and returns its 32-byte secret
+/// as opaque bytes. The caller must gate this secret behind the OS user-presence
+/// check, store it protected by the OS (DPAPI on Windows, the Keystore on
+/// Android) and zeroize its copy as soon as it is stored.
+pub fn biometric_enroll(handle: u64) -> Result<Vec<u8>, String> {
+    with_session(handle, |s| s.enroll_biometric())
 }
 
 /// True when the vault at `path` has a platform unlock wrap enrolled.
@@ -1218,19 +1275,16 @@ pub fn biometric_enrolled(path: String) -> Result<bool, String> {
 }
 
 /// Removes the platform unlock wrap. The passphrase and recovery phrase still work.
-pub fn biometric_disable(path: String) -> Result<(), String> {
-    Vault::new(path).disable_biometric().map_err(err)
+pub fn biometric_disable(handle: u64) -> Result<(), String> {
+    with_session(handle, |s| s.disable_biometric())
 }
 
 /// Unlocks a vault with a platform unlock secret and returns a session handle.
-pub fn unlock_vault_with_biometric(path: String, secret_hex: String) -> Result<u64, String> {
-    let session = Vault::new(path)
-        .unlock_with_biometric(&secret_hex)
+pub fn unlock_vault_with_biometric(path: String, secret: Vec<u8>) -> Result<u64, String> {
+    // A platform unlock secret is random, so its failures are not password guessing:
+    // keep its throttle separate from the passphrase count.
+    let key = format!("{}#biometric", throttle::key(std::path::Path::new(&path)));
+    let session = throttled(&key, || Vault::new(path).unlock_with_biometric(&secret))
         .map_err(err)?;
-    let handle = next_handle();
-    registry()
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?
-        .insert(handle, session);
-    Ok(handle)
+    register(session)
 }

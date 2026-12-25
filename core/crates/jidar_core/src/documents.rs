@@ -417,7 +417,7 @@ impl Session {
     /// (including already-overdue items), sorted by expiry ascending.
     pub fn expiring_items(&self, collection_id: &str, within_days: i64) -> Result<Vec<ExpiringItem>> {
         let now = now_unix() as i64;
-        let cutoff = now + within_days.max(0) * 86_400;
+        let cutoff = now.saturating_add(within_days.max(0).saturating_mul(86_400));
         let mut out = Vec::new();
 
         for doc in self.list_documents(collection_id, false)? {

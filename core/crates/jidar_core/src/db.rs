@@ -5,7 +5,16 @@ use rusqlite::Connection;
 use crate::crypto::{aad, aead_decrypt, aead_encrypt, hex_encode, KEY_LEN};
 use crate::error::{JidarError, Result};
 
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
+
+/// v5: a vault anchor (vault_id, header epoch and header digest) stored inside the
+/// encrypted database so a missing database or a rolled-back header fails closed.
+pub const SCHEMA_V5: &str = r#"
+CREATE TABLE vault_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+"#;
 
 /// v4: link kinds, duplicate-detection HMACs, enrichment status, thumbnails and vault settings.
 pub const SCHEMA_V4: &str = r#"
@@ -179,18 +188,44 @@ CREATE VIRTUAL TABLE fts_links USING fts5(item_id UNINDEXED, collection_id UNIND
 "#;
 
 pub fn open_encrypted(path: &Path, db_key: &[u8; KEY_LEN]) -> Result<Connection> {
-    let conn = Connection::open(path)
-        .map_err(|e| JidarError::Storage(format!("cannot open database: {e}")))?;
+    if !path.exists() {
+        return Err(JidarError::VaultDatabaseMissing(path.display().to_string()));
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| JidarError::Storage(format!("cannot open database: {e}")))?;
+    configure(&conn, db_key)?;
+    Ok(conn)
+}
+
+/// Creates a brand-new encrypted database file.
+pub fn create_encrypted(path: &Path, db_key: &[u8; KEY_LEN]) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| JidarError::Storage(format!("cannot create database: {e}")))?;
+    configure(&conn, db_key)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection, db_key: &[u8; KEY_LEN]) -> Result<()> {
     let hex = hex_encode(db_key);
     conn.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))
         .map_err(|e| JidarError::Storage(format!("cannot set database key: {e}")))?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| JidarError::Storage(format!("cannot configure database: {e}")))?;
+    // SQLCipher clears key material and plaintext pages from memory aggressively.
+    let _ = conn.execute_batch("PRAGMA cipher_memory_security = ON;");
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
         r.get::<_, i64>(0)
     })
     .map_err(|e| JidarError::Storage(format!("cannot read encrypted database: {e}")))?;
-    Ok(conn)
+    Ok(())
 }
 
 /// Applies pending schema migrations and returns the resulting schema version.
@@ -272,7 +307,54 @@ pub fn migrate(conn: &Connection) -> Result<u32> {
             .map_err(|e| JidarError::Storage(e.to_string()))?;
     }
 
+    if current < 5 {
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if let Err(e) = conn.execute_batch(SCHEMA_V5) {
+            let _ = conn.execute_batch("ROLLBACK;");
+            return Err(JidarError::Storage(format!("schema v5 failed: {e}")));
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?1)",
+            [crate::header::now_unix() as i64],
+        )
+        .map_err(|e| JidarError::Storage(format!("cannot record schema version: {e}")))?;
+        conn.execute_batch("COMMIT;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+    }
+
     Ok(SCHEMA_VERSION)
+}
+
+/// Reads one value from the vault anchor table.
+pub fn meta_get(conn: &Connection, key: &str) -> Result<Option<String>> {
+    match conn.query_row(
+        "SELECT value FROM vault_meta WHERE key = ?1",
+        [key],
+        |r| r.get::<_, String>(0),
+    ) {
+        Ok(v) => Ok(Some(v)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(JidarError::Storage(format!("cannot read vault metadata: {e}"))),
+    }
+}
+
+/// Writes one value into the vault anchor table.
+pub fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![key, value],
+    )
+    .map_err(|e| JidarError::Storage(format!("cannot write vault metadata: {e}")))?;
+    Ok(())
+}
+
+/// Removes one value from the vault anchor table.
+pub fn meta_delete(conn: &Connection, key: &str) -> Result<()> {
+    conn.execute("DELETE FROM vault_meta WHERE key = ?1", [key])
+        .map_err(|e| JidarError::Storage(format!("cannot write vault metadata: {e}")))?;
+    Ok(())
 }
 
 pub fn schema_version(conn: &Connection) -> Result<u32> {

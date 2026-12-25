@@ -532,14 +532,24 @@ void main() {
     await tester.tap(find.byKey(const Key('section-settings')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('hello-tile')), findsOneWidget);
     Future<void> reveal(Key key) async {
       for (var i = 0; i < 10 && find.byKey(key).evaluate().isEmpty; i++) {
         await tester.drag(find.byType(ListView).last, const Offset(0, -300));
         await tester.pumpAndSettle();
       }
       expect(find.byKey(key), findsOneWidget);
+      await tester.ensureVisible(find.byKey(key));
+      await tester.pumpAndSettle();
     }
+
+    await reveal(const Key('hello-tile'));
+
+    await reveal(const Key('clipboard-clear-seconds'));
+    await tester.tap(find.byKey(const Key('clipboard-clear-seconds')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('60 s').last);
+    await tester.pumpAndSettle();
+    expect(find.text('60 s'), findsWidgets);
 
     await reveal(const Key('capture-protection-tile'));
     await tester.tap(find.byKey(const Key('capture-protection-tile')));
@@ -552,13 +562,6 @@ void main() {
     await reveal(const Key('tray-tile'));
     await tester.tap(find.byKey(const Key('tray-tile')));
     await tester.pumpAndSettle();
-
-    await reveal(const Key('clipboard-clear-seconds'));
-    await tester.tap(find.byKey(const Key('clipboard-clear-seconds')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('60 s').last);
-    await tester.pumpAndSettle();
-    expect(find.text('60 s'), findsWidgets);
   });
 
   testWidgets('narrow layout uses bottom navigation and the more sheet', (tester) async {
@@ -591,6 +594,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('mobile-section-settings')));
     await tester.pumpAndSettle();
+    for (var i = 0; i < 10 && find.byKey(const Key('hello-tile')).evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
     expect(find.byKey(const Key('hello-tile')), findsOneWidget);
 
     await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Links')));

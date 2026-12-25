@@ -31,12 +31,51 @@ class _VaultShellState extends State<VaultShell> {
   bool _dragging = false;
 
   VaultController get c => widget.controller;
+  bool _sharedDialogOpen = false;
+
+  void _maybeConfirmSharedLink(BuildContext context) {
+    if (_sharedDialogOpen || c.pendingSharedLink == null) return;
+    _sharedDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _sharedDialogOpen = false;
+        return;
+      }
+      final url = c.pendingSharedLink;
+      if (url == null) {
+        _sharedDialogOpen = false;
+        return;
+      }
+      final save = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Save shared link?'),
+          content: Text(
+            'Another app shared this link with Jidar:\\n\\n$url\\n\\n'
+            'Save it to “${c.currentCollection?.name ?? 'this collection'}”?',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Discard')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Save')),
+          ],
+        ),
+      );
+      _sharedDialogOpen = false;
+      if (!mounted) return;
+      if (save == true) {
+        await c.acceptSharedLink();
+      } else {
+        c.dismissSharedLink();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) {
+        _maybeConfirmSharedLink(context);
         final narrow = MediaQuery.sizeOf(context).width < 720;
         final body = _dragging
             ? Container(
@@ -2708,6 +2747,13 @@ class _VaultShellState extends State<VaultShell> {
             title: const Text('Change passphrase'),
             onTap: () => _changePassphrase(context),
           ),
+          ListTile(
+            key: const Key('rotate-recovery'),
+            leading: const Icon(Icons.autorenew),
+            title: const Text('Replace recovery phrase'),
+            subtitle: const Text('Issues a new 24-word phrase. The old phrase stops working.'),
+            onTap: () => _rotateRecovery(context),
+          ),
           const SizedBox(height: 12),
           Text('Links', style: theme.textTheme.titleMedium),
           ListTile(
@@ -2798,11 +2844,22 @@ class _VaultShellState extends State<VaultShell> {
               onChanged: (v) => c.setExpiryReminders(v),
             ),
           ),
+          if (c.expiryReminders)
+            ListTile(
+              key: const Key('notification-titles-tile'),
+              leading: const Icon(Icons.title),
+              title: const Text('Show item titles in reminders'),
+              subtitle: const Text('Off: reminders only say how many items are due soon.'),
+              trailing: Switch(
+                value: c.notificationTitles,
+                onChanged: (v) => c.setNotificationTitles(v),
+              ),
+            ),
           ListTile(
             key: const Key('tray-tile'),
             leading: const Icon(Icons.minimize_outlined),
             title: const Text('Keep running in the tray'),
-            subtitle: const Text('Closing the window hides Jidar to the notification area.'),
+            subtitle: const Text('Closing the window hides Jidar in the notification area and locks the vault.'),
             trailing: Switch(
               value: c.trayEnabled,
               onChanged: (v) => c.setTrayEnabled(v),
@@ -3011,21 +3068,29 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _changePassphrase(BuildContext context) async {
+    final recovery = c.unlockedWithRecovery;
     final current = TextEditingController();
     final next = TextEditingController();
     final confirm = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Change passphrase'),
+        title: Text(recovery ? 'Set a new passphrase' : 'Change passphrase'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
-              controller: current,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Current passphrase'),
-            ),
+            if (recovery)
+              TextField(
+                controller: current,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Recovery phrase'),
+              )
+            else
+              TextField(
+                controller: current,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Current passphrase'),
+              ),
             const SizedBox(height: 8),
             TextField(
               controller: next,
@@ -3055,12 +3120,53 @@ class _VaultShellState extends State<VaultShell> {
       }
       return;
     }
-    final done = await c.changePassphrase(next.text);
+    if (!recovery && current.text.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter your current passphrase.')),
+        );
+      }
+      return;
+    }
+    final done = recovery
+        ? await c.resetPassphraseWithRecovery(current.text, next.text)
+        : await c.changePassphrase(current.text, next.text);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(done ? 'Passphrase changed.' : (c.error ?? 'Could not change passphrase.'))),
       );
     }
+  }
+
+  Future<void> _rotateRecovery(BuildContext context) async {
+    final phrase = await c.rotateRecoveryPhrase();
+    if (!context.mounted) return;
+    if (phrase == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(c.error ?? 'Could not replace the recovery phrase.')),
+      );
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('New recovery phrase'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Write this down now. It is shown once and the previous phrase no longer works.',
+            ),
+            const SizedBox(height: 12),
+            SelectableText(phrase),
+          ],
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+        ],
+      ),
+    );
   }
 
   Future<String?> _promptText(

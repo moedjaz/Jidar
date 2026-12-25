@@ -25,7 +25,7 @@ pub struct FileRecord {
 }
 
 impl Session {
-    fn blob_store(&self) -> BlobStore {
+    pub(crate) fn blob_store(&self) -> BlobStore {
         BlobStore::new(self.vault_dir().join(BLOBS_DIR))
     }
 
@@ -302,6 +302,27 @@ impl Session {
 
     /// Moves a file into a folder, or to the collection root when `folder_id` is `None`.
     pub fn move_file(&self, file_id: &str, folder_id: Option<&str>) -> Result<()> {
+        if let Some(folder) = folder_id {
+            let file_collection: String = self
+                .conn()?
+                .query_row(
+                    "SELECT collection_id FROM files WHERE id = ?1",
+                    params![file_id],
+                    |r| r.get(0),
+                )
+                .map_err(|_| JidarError::NotFound(format!("file {file_id}")))?;
+            let folder_collection: Option<String> = self
+                .conn()?
+                .query_row(
+                    "SELECT collection_id FROM folders WHERE id = ?1",
+                    params![folder],
+                    |r| r.get(0),
+                )
+                .ok();
+            if folder_collection.as_deref() != Some(file_collection.as_str()) {
+                return Err(JidarError::NotFound(format!("folder {folder}")));
+            }
+        }
         let changed = self
             .conn()?
             .execute(
@@ -318,9 +339,11 @@ impl Session {
     /// Decrypts a file and writes its plaintext to `destination` on explicit user request.
     pub fn export_file(&self, file_id: &str, destination: &str) -> Result<()> {
         let plaintext = self.read_file(file_id)?;
-        std::fs::write(destination, &plaintext[..])
-            .map_err(|e| JidarError::Storage(format!("cannot export file: {e}")))?;
-        Ok(())
+        crate::fsutil::write_atomic(
+            std::path::Path::new(destination),
+            &plaintext[..],
+            "cannot export file",
+        )
     }
 
     /// Total encrypted size and item counts for a collection.

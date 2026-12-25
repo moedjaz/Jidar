@@ -172,7 +172,7 @@ impl Session {
             collection_ids: vec![collection_id],
             tag_ids: payload.tag_ids,
             updated_after: if payload.days > 0 {
-                Some(now - payload.days * 86_400)
+                Some(now.saturating_sub(payload.days.max(0).saturating_mul(86_400)))
             } else {
                 None
             },

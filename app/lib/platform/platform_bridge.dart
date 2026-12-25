@@ -43,16 +43,17 @@ class PlatformBridge {
   }
 
   /// Creates the Windows Hello credential and stores the DPAPI-protected secret.
+  /// The secret is passed as bytes so the caller can zeroize its copy.
   static Future<bool> helloEnroll(
     String vaultPath,
-    String secretHex,
+    Uint8List secret,
     String entropy,
   ) async {
     if (!supported) return false;
     try {
       return await _channel.invokeMethod<bool>('helloEnroll', {
             'vaultPath': vaultPath,
-            'secretHex': secretHex,
+            'secret': secret,
             'entropy': entropy,
           }).timeout(const Duration(seconds: 60)) ??
           false;
@@ -61,11 +62,11 @@ class PlatformBridge {
     }
   }
 
-  /// Asks Windows Hello for user presence and returns the protected secret.
-  static Future<String?> helloUnlock(String vaultPath, String entropy) async {
+  /// Asks Windows Hello for user presence and returns the protected secret bytes.
+  static Future<Uint8List?> helloUnlock(String vaultPath, String entropy) async {
     if (!supported) return null;
     try {
-      return await _channel.invokeMethod<String>('helloUnlock', {
+      return await _channel.invokeMethod<Uint8List>('helloUnlock', {
         'vaultPath': vaultPath,
         'entropy': entropy,
       }).timeout(const Duration(seconds: 120));

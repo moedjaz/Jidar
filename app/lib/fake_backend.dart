@@ -6,6 +6,15 @@ import 'models.dart';
 /// In-memory backend used by widget tests and desktop previews without native code.
 class FakeVaultBackend implements VaultBackend {
   final Map<String, String> _passphrases = {};
+  final Map<String, String> _recoveryPhrases = {};
+  final Set<int> _recoverySessions = {};
+
+  bool _matchesRecovery(String path, String phrase) {
+    final expected = _recoveryPhrases[path];
+    if (expected == null) return false;
+    String norm(String s) => s.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).join(' ');
+    return norm(expected) == norm(phrase);
+  }
   final Map<String, List<VaultCollection>> _collections = {};
   final Map<int, String> _sessionVault = {};
   final Map<String, List<VaultFile>> _files = {};
@@ -29,8 +38,10 @@ class FakeVaultBackend implements VaultBackend {
     _notes[path] = [];
     _folders[path] = [];
     _favourites[path] = [];
-    return 'abandon ability able about above absent absorb abstract absurd academy access accident '
+    final phrase = 'abandon ability able about above absent absorb abstract absurd academy access accident '
         'account accuse achieve acid acoustic acquire across act action actor actress adapt';
+    _recoveryPhrases[path] = phrase;
+    return phrase;
   }
 
   @override
@@ -50,6 +61,7 @@ class FakeVaultBackend implements VaultBackend {
     }
     final handle = _nextId++;
     _sessionVault[handle] = path;
+    _recoverySessions.add(handle);
     return handle;
   }
 
@@ -59,11 +71,35 @@ class FakeVaultBackend implements VaultBackend {
   }
 
   @override
-  Future<void> changePassphrase(int handle, String newPassphrase) async {
+  Future<void> changePassphrase(int handle, String currentPassphrase, String newPassphrase) async {
     final path = _sessionVault[handle];
     if (path == null) throw StateError('vault is locked');
+    if (_passphrases[path] != currentPassphrase) throw StateError('invalid credentials');
+    if (newPassphrase.length < 8) throw StateError('passphrase must be at least 8 characters');
     _passphrases[path] = newPassphrase;
   }
+
+  @override
+  Future<void> resetPassphraseWithRecovery(int handle, String phrase, String newPassphrase) async {
+    final path = _sessionVault[handle];
+    if (path == null) throw StateError('vault is locked');
+    if (!_matchesRecovery(path, phrase)) throw StateError('invalid recovery phrase');
+    if (newPassphrase.length < 8) throw StateError('passphrase must be at least 8 characters');
+    _passphrases[path] = newPassphrase;
+  }
+
+  @override
+  Future<String> rotateRecoveryPhrase(int handle) async {
+    final path = _sessionVault[handle];
+    if (path == null) throw StateError('vault is locked');
+    final next = '${_recoveryPhrases[path] ?? ''} zone';
+    _recoveryPhrases[path] = next;
+    return next;
+  }
+
+  @override
+  Future<bool> sessionUnlockedWithRecovery(int handle) async =>
+      _recoverySessions.contains(handle);
 
   String _vault(int handle) {
     final path = _sessionVault[handle];
@@ -1279,28 +1315,36 @@ class FakeVaultBackend implements VaultBackend {
     );
   }
 
-  static final Map<String, String> _biometricSecrets = {};
+  static final Map<String, List<int>> _biometricSecrets = {};
 
   @override
-  Future<String> biometricEnroll(int handle) async {
+  Future<Uint8List> biometricEnroll(int handle) async {
     final vault = _sessionVault[handle]!;
-    final secret = List.generate(32, (i) => ((i * 7 + DateTime.now().microsecond) % 256).toRadixString(16).padLeft(2, '0')).join();
+    final secret = Uint8List.fromList(
+      List.generate(32, (i) => (i * 7 + DateTime.now().microsecond) % 256),
+    );
     _biometricSecrets[vault] = secret;
-    return secret;
+    return Uint8List.fromList(secret);
   }
 
   @override
   Future<bool> biometricEnrolled(String path) async => _biometricSecrets.containsKey(path);
 
   @override
-  Future<void> biometricDisable(String path) async {
+  Future<void> biometricDisable(int handle) async {
+    final path = _sessionVault[handle];
+    if (path == null) throw StateError('vault is locked');
     _biometricSecrets.remove(path);
   }
 
   @override
-  Future<int> unlockWithBiometric(String path, String secretHex) async {
-    if (_biometricSecrets[path] != secretHex) {
+  Future<int> unlockWithBiometric(String path, Uint8List secret) async {
+    final stored = _biometricSecrets[path];
+    if (stored == null || stored.length != secret.length) {
       throw StateError('invalid credentials');
+    }
+    for (var i = 0; i < stored.length; i++) {
+      if (stored[i] != secret[i]) throw StateError('invalid credentials');
     }
     final handle = _nextId++;
     _sessionVault[handle] = path;

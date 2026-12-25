@@ -16,6 +16,7 @@ pub mod error;
 pub mod fetch;
 pub mod files;
 pub mod folders;
+pub mod fsutil;
 pub mod header;
 pub mod keys;
 pub mod links;
@@ -25,6 +26,7 @@ pub mod search;
 pub mod secrets;
 pub mod smart_folders;
 pub mod tags;
+pub mod throttle;
 pub mod vault;
 
 pub use backup::{BackupInfo, BackupSummary};
