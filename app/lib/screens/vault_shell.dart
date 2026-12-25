@@ -10,6 +10,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models.dart';
+import '../platform/platform_bridge.dart';
 import '../previews.dart';
 import '../state/vault_controller.dart';
 import '../theme.dart';
@@ -426,6 +427,8 @@ class _VaultShellState extends State<VaultShell> {
     switch (kind) {
       case PreviewKind.image:
         return Center(child: Image.memory(bytes, fit: BoxFit.contain));
+      case PreviewKind.heic:
+        return _heicPreview(bytes);
       case PreviewKind.pdf:
         return PdfViewer.data(bytes, sourceName: file.name);
       case PreviewKind.markdown:
@@ -485,6 +488,35 @@ class _VaultShellState extends State<VaultShell> {
       case PreviewKind.none:
         return _noPreview(bytes);
     }
+  }
+
+  Widget _heicPreview(Uint8List bytes) {
+    if (!Platform.isWindows) {
+      return Center(
+        child: Text('HEIC preview needs a platform decoder (available on Windows 10/11 with HEIF Image Extensions).'),
+      );
+    }
+    return FutureBuilder<Uint8List?>(
+      future: PlatformBridge.decodeImageToPng(bytes),
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final png = snap.data;
+        if (png == null || png.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'This PC cannot decode HEIC/HEIF images. Install the free “HEIF Image Extensions” from the Microsoft Store (with the HEVC codec) to enable previews.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+        return Center(child: Image.memory(png, fit: BoxFit.contain));
+      },
+    );
   }
 
   Widget _noPreview(Uint8List bytes) {

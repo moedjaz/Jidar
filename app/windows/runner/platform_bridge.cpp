@@ -4,6 +4,8 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
+#include <shlwapi.h>
+#include <wincodec.h>
 #include <wtsapi32.h>
 
 #include <winrt/Windows.Foundation.h>
@@ -67,6 +69,95 @@ bool GetBool(const flutter::EncodableMap& args, const char* key) {
   if (it == args.end()) return false;
   if (auto* value = std::get_if<bool>(&it->second)) return *value;
   return false;
+}
+
+/// Decodes an image (for example HEIC/HEIF when the Windows HEIF extensions are
+/// installed) to PNG bytes with the Windows Imaging Component. Returns an empty
+/// vector when the codec is not available on this machine.
+std::vector<uint8_t> DecodeImageToPng(const std::vector<uint8_t>& input) {
+  std::vector<uint8_t> out;
+  try {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  } catch (...) {
+    // COM may already be initialised on this thread; WIC still works.
+  }
+  IWICImagingFactory* factory = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&factory))) ||
+      !factory) {
+    return out;
+  }
+  IStream* input_stream =
+      SHCreateMemStream(input.data(), static_cast<UINT>(input.size()));
+  if (!input_stream) {
+    factory->Release();
+    return out;
+  }
+  IWICBitmapDecoder* decoder = nullptr;
+  HRESULT hr = factory->CreateDecoderFromStream(
+      input_stream, nullptr, WICDecodeMetadataCacheOnLoad, &decoder);
+  if (SUCCEEDED(hr) && decoder) {
+    IWICBitmapFrameDecode* frame = nullptr;
+    hr = decoder->GetFrame(0, &frame);
+    if (SUCCEEDED(hr) && frame) {
+      IWICFormatConverter* converter = nullptr;
+      hr = factory->CreateFormatConverter(&converter);
+      if (SUCCEEDED(hr) && converter) {
+        hr = converter->Initialize(frame, GUID_WICPixelFormat32bppBGRA,
+                                   WICBitmapDitherTypeNone, nullptr, 0.0,
+                                   WICBitmapPaletteTypeCustom);
+        if (SUCCEEDED(hr)) {
+          UINT width = 0, height = 0;
+          converter->GetSize(&width, &height);
+          IStream* output_stream = nullptr;
+          if (SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &output_stream)) &&
+              output_stream && width > 0 && height > 0) {
+            IWICBitmapEncoder* encoder = nullptr;
+            if (SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr,
+                                                 &encoder)) &&
+                encoder) {
+              if (SUCCEEDED(encoder->Initialize(output_stream, WICBitmapEncoderNoCache))) {
+                IWICBitmapFrameEncode* out_frame = nullptr;
+                if (SUCCEEDED(encoder->CreateNewFrame(&out_frame, nullptr)) && out_frame) {
+                  out_frame->Initialize(nullptr);
+                  out_frame->SetSize(width, height);
+                  WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+                  out_frame->SetPixelFormat(&format);
+                  if (SUCCEEDED(out_frame->WriteSource(converter, nullptr)) &&
+                      SUCCEEDED(out_frame->Commit()) && SUCCEEDED(encoder->Commit())) {
+                    STATSTG stat{};
+                    if (SUCCEEDED(output_stream->Stat(&stat, STATFLAG_NONAME)) &&
+                        stat.cbSize.QuadPart > 0) {
+                      HGLOBAL global = nullptr;
+                      if (SUCCEEDED(GetHGlobalFromStream(output_stream, &global)) &&
+                          global) {
+                        void* data = GlobalLock(global);
+                        if (data) {
+                          out.assign(static_cast<uint8_t*>(data),
+                                     static_cast<uint8_t*>(data) +
+                                         static_cast<size_t>(stat.cbSize.QuadPart));
+                          GlobalUnlock(global);
+                        }
+                      }
+                    }
+                  }
+                  out_frame->Release();
+                }
+              }
+              encoder->Release();
+            }
+            output_stream->Release();
+          }
+        }
+        converter->Release();
+      }
+      frame->Release();
+    }
+    decoder->Release();
+  }
+  input_stream->Release();
+  factory->Release();
+  return out;
 }
 
 bool DpapiProtect(const std::string& data, const std::string& entropy,
@@ -186,6 +277,10 @@ void ShowBalloon(const std::string& title, const std::string& body) {
 bool HelloAvailableBlocking() {
   try {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  } catch (...) {
+    // COM may already be initialised on this thread; WinRT calls still work.
+  }
+  try {
     return WSC::KeyCredentialManager::IsSupportedAsync().get();
   } catch (...) {
     return false;
@@ -270,6 +365,24 @@ void HelloUnlockWorker(
   }
 }
 
+void DecodeImageWorker(
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
+    std::vector<uint8_t> bytes) {
+  std::vector<uint8_t> png;
+  try {
+    png = DecodeImageToPng(bytes);
+  } catch (...) {
+    png.clear();
+  }
+  if (png.empty()) {
+    PostCompletion(std::move(result),
+                   std::make_unique<flutter::EncodableValue>(), "");
+  } else {
+    PostCompletion(std::move(result),
+                   std::make_unique<flutter::EncodableValue>(png), "");
+  }
+}
+
 }  // namespace
 
 namespace platform_bridge {
@@ -315,6 +428,16 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
             std::wstring path = HelloPath(GetString(map, "vaultPath"));
             DeleteFileW(path.c_str());
             result->Success();
+          } else if (method == "decodeImageToPng") {
+            std::vector<uint8_t> bytes;
+            auto it = map.find(flutter::EncodableValue(std::string("bytes")));
+            if (it != map.end()) {
+              if (auto* raw = std::get_if<std::vector<uint8_t>>(&it->second)) {
+                bytes = *raw;
+              }
+            }
+            std::thread(DecodeImageWorker, std::move(result), std::move(bytes))
+                .detach();
           } else if (method == "setCaptureProtection") {
             bool enabled = GetBool(map, "enabled");
             BOOL ok = SetWindowDisplayAffinity(
