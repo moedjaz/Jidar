@@ -183,13 +183,23 @@ void ShowBalloon(const std::string& title, const std::string& body) {
   }
 }
 
+// Runs only on a worker thread that has initialised a multi-threaded WinRT
+// apartment: C++/WinRT asserts when an async operation is blocked on an STA.
 bool HelloAvailableBlocking() {
+  return WSC::KeyCredentialManager::IsSupportedAsync().get();
+}
+
+void HelloAvailableWorker(
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  bool available = false;
   try {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
-    return WSC::KeyCredentialManager::IsSupportedAsync().get();
+    available = HelloAvailableBlocking();
   } catch (...) {
-    return false;
+    available = false;
   }
+  PostCompletion(std::move(result),
+                 std::make_unique<flutter::EncodableValue>(available), "");
 }
 
 void HelloEnrollWorker(
@@ -290,7 +300,7 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
 
         try {
           if (method == "helloAvailable") {
-            result->Success(flutter::EncodableValue(HelloAvailableBlocking()));
+            std::thread(HelloAvailableWorker, std::move(result)).detach();
           } else if (method == "helloHasKey") {
             std::wstring path = HelloPath(GetString(map, "vaultPath"));
             DWORD attrs = GetFileAttributesW(path.c_str());
