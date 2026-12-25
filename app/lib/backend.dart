@@ -13,7 +13,7 @@ abstract class VaultBackend
   Future<void> lock(int handle);
   Future<void> changePassphrase(int handle, String currentPassphrase, String newPassphrase);
   Future<void> resetPassphraseWithRecovery(int handle, String phrase, String newPassphrase);
-  Future<String> rotateRecoveryPhrase(int handle);
+  Future<String> rotateRecoveryPhrase(int handle, String currentPassphrase);
   Future<bool> sessionUnlockedWithRecovery(int handle);
 
   Future<List<VaultCollection>> listCollections(int handle);

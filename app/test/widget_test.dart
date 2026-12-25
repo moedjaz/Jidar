@@ -564,6 +564,29 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('system picker pause keeps the vault unlocked, real backgrounding locks', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    addTearDown(controller.dispose);
+    await controller.init();
+    expect(await controller.unlock('correct-secret'), isTrue);
+    expect(controller.unlocked, isTrue);
+
+    // The SAF file picker pauses the activity: not a backgrounding.
+    controller.beginNativePicker();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(controller.unlocked, isTrue);
+    controller.endNativePicker();
+
+    // A real pause with no picker open locks immediately.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pumpAndSettle();
+    expect(controller.unlocked, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
   testWidgets('narrow layout uses bottom navigation and the more sheet', (tester) async {
     tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1.0;

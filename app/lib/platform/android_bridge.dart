@@ -12,6 +12,9 @@ class AndroidBridge {
 
   /// Called when another app shares text into Jidar while it is running.
   static void Function(String text)? onSharedText;
+
+  /// Native lifecycle events from the activity (`screenOff`).
+  static void Function(String event)? onEvent;
   static bool _handlerInstalled = false;
 
   static void ensureInitialized() {
@@ -21,6 +24,9 @@ class AndroidBridge {
       if (call.method == 'sharedText') {
         final text = call.arguments;
         if (text is String) onSharedText?.call(text);
+      } else if (call.method == 'nativeEvent') {
+        final event = call.arguments;
+        if (event is String) onEvent?.call(event);
       }
       return null;
     });

@@ -286,6 +286,11 @@ fn promote_anchor(conn: &Connection, header: &VaultHeader, digest: &str) -> Resu
 fn verify_anchor(conn: &Connection, header: &VaultHeader, master: &MasterKey) -> Result<()> {
     let stored_id = db::meta_get(conn, META_VAULT_ID)?;
     let Some(stored_id) = stored_id else {
+        // Vaults created before the anchor existed always have epoch 1. A
+        // database without an anchor paired with a newer header is a rollback.
+        if header.epoch != 1 {
+            return Err(JidarError::HeaderMismatch);
+        }
         return anchor_header(conn, header, master);
     };
     if stored_id != header.vault_id {
@@ -485,5 +490,66 @@ impl Vault {
         db::migrate(&conn)?;
         verify_anchor(&conn, &header, &master)?;
         Ok(Session::new(self.dir.clone(), header, conn, master))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::KdfParams;
+
+    fn header_with_epoch(epoch: u64, master: &MasterKey) -> VaultHeader {
+        let kdf = KdfParams::fast_for_tests();
+        let kek = kdf.derive_kek("correct horse battery staple").unwrap();
+        let ciphertext = wrap_master_key(&kek, "vault-id", PURPOSE_PASSPHRASE, master).unwrap();
+        let recovery_kdf = KdfParams::fast_for_tests();
+        let recovery_kek = recovery_kdf.derive_kek("phrase").unwrap();
+        let recovery_ciphertext =
+            wrap_master_key(&recovery_kek, "vault-id", PURPOSE_RECOVERY, master).unwrap();
+        VaultHeader {
+            format_version: VAULT_FORMAT_VERSION,
+            epoch,
+            vault_id: "vault-id".into(),
+            created_at: 0,
+            passphrase: KeyWrap {
+                kdf,
+                ciphertext,
+            },
+            recovery: KeyWrap {
+                kdf: recovery_kdf,
+                ciphertext: recovery_ciphertext,
+            },
+            biometric: None,
+        }
+    }
+
+    #[test]
+    fn anchorless_database_is_only_accepted_for_epoch_one_headers() {
+        let dir = std::env::temp_dir().join(format!("jidar-anchor-{}", random_hex(4)));
+        fs::create_dir_all(&dir).unwrap();
+        let master = MasterKey::generate();
+        let conn = db::create_encrypted(&dir.join(DB_FILE), &master.db_key()).unwrap();
+        db::migrate(&conn).unwrap();
+
+        // A pre-anchor database paired with a newer header is a rollback.
+        let newer = header_with_epoch(2, &master);
+        assert!(matches!(
+            verify_anchor(&conn, &newer, &master),
+            Err(JidarError::HeaderMismatch)
+        ));
+
+        // The same database paired with the original epoch-1 header bootstraps
+        // the anchor once and then verifies normally.
+        let first = header_with_epoch(1, &master);
+        verify_anchor(&conn, &first, &master).unwrap();
+        verify_anchor(&conn, &first, &master).unwrap();
+        // A different header of the same epoch no longer matches the anchor.
+        let mut other = first.clone();
+        other.created_at = 99;
+        assert!(matches!(
+            verify_anchor(&conn, &other, &master),
+            Err(JidarError::HeaderMismatch)
+        ));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -347,7 +347,12 @@ fn parse_backup(path: &str) -> Result<ParsedBackup> {
     let header: BackupHeader =
         serde_json::from_slice(&header_bytes).map_err(|_| JidarError::Integrity)?;
     if header.format_version != BACKUP_FORMAT_VERSION {
-        return Err(JidarError::UnsupportedVersion(header.format_version));
+        // Backups written by pre-release builds used format 1 and are not read.
+        return Err(JidarError::Storage(format!(
+            "backup format {} is not supported (this build reads format {}); \
+             re-create the backup from the vault it was made from",
+            header.format_version, BACKUP_FORMAT_VERSION
+        )));
     }
     if header.entries.len() > MAX_BACKUP_ENTRIES {
         return Err(JidarError::Integrity);

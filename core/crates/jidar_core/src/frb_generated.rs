@@ -2661,10 +2661,12 @@ fn wire__crate__api__rotate_recovery_phrase_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_handle = <u64>::sse_decode(&mut deserializer);
+            let api_current_passphrase = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::rotate_recovery_phrase(api_handle)?;
+                    let output_ok =
+                        crate::api::rotate_recovery_phrase(api_handle, api_current_passphrase)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }

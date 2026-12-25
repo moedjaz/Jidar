@@ -293,9 +293,14 @@ pub fn session_unlocked_with_recovery(handle: u64) -> Result<bool, String> {
     with_session(handle, |s| Ok(s.unlocked_with_recovery()))
 }
 
-/// Issues a fresh recovery phrase and invalidates the previous one.
-pub fn rotate_recovery_phrase(handle: u64) -> Result<String, String> {
-    with_session(handle, |s| s.rotate_recovery_phrase().map(|p| p.to_string()))
+/// Issues a fresh recovery phrase and invalidates the previous one. The
+/// current passphrase is re-verified so an unattended unlocked session cannot
+/// mint a durable recovery credential on its own.
+pub fn rotate_recovery_phrase(handle: u64, current_passphrase: String) -> Result<String, String> {
+    with_session(handle, |s| {
+        s.verify_passphrase(&current_passphrase)?;
+        s.rotate_recovery_phrase().map(|p| p.to_string())
+    })
 }
 
 pub fn list_collections(handle: u64) -> Result<Vec<BridgeCollection>, String> {

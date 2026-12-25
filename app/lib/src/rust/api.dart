@@ -71,9 +71,16 @@ Future<void> resetPassphraseWithRecovery({
 Future<bool> sessionUnlockedWithRecovery({required BigInt handle}) =>
     RustLib.instance.api.crateApiSessionUnlockedWithRecovery(handle: handle);
 
-/// Issues a fresh recovery phrase and invalidates the previous one.
-Future<String> rotateRecoveryPhrase({required BigInt handle}) =>
-    RustLib.instance.api.crateApiRotateRecoveryPhrase(handle: handle);
+/// Issues a fresh recovery phrase and invalidates the previous one. The
+/// current passphrase is re-verified so an unattended unlocked session cannot
+/// mint a durable recovery credential on its own.
+Future<String> rotateRecoveryPhrase({
+  required BigInt handle,
+  required String currentPassphrase,
+}) => RustLib.instance.api.crateApiRotateRecoveryPhrase(
+  handle: handle,
+  currentPassphrase: currentPassphrase,
+);
 
 Future<List<BridgeCollection>> listCollections({required BigInt handle}) =>
     RustLib.instance.api.crateApiListCollections(handle: handle);
@@ -697,6 +704,8 @@ Future<BridgeLink> updateLink({
 );
 
 /// Fetches metadata for a link over the network (the only network path in Jidar).
+/// The download runs outside the session lock so the vault stays responsive and
+/// can be locked while it is in flight.
 Future<BridgeLink> enrichLink({
   required BigInt handle,
   required String linkId,

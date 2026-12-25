@@ -140,6 +140,7 @@ impl Session {
             "secret" => "SELECT collection_id FROM secrets WHERE id = ?1",
             "file" => "SELECT collection_id FROM files WHERE id = ?1",
             "link" => "SELECT collection_id FROM links WHERE id = ?1",
+            "document" => "SELECT collection_id FROM documents WHERE id = ?1",
             _ => return Err(JidarError::NotFound(format!("{item_type} {item_id}"))),
         };
         self.conn()?

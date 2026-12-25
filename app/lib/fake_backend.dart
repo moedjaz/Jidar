@@ -89,9 +89,10 @@ class FakeVaultBackend implements VaultBackend {
   }
 
   @override
-  Future<String> rotateRecoveryPhrase(int handle) async {
+  Future<String> rotateRecoveryPhrase(int handle, String currentPassphrase) async {
     final path = _sessionVault[handle];
     if (path == null) throw StateError('vault is locked');
+    if (_passphrases[path] != currentPassphrase) throw StateError('invalid credentials');
     final next = '${_recoveryPhrases[path] ?? ''} zone';
     _recoveryPhrases[path] = next;
     return next;

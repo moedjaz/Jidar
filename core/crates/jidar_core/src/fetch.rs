@@ -54,6 +54,7 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || o[0] == 0
         || (o[0] == 100 && (o[1] & 0xc0) == 64)
         || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        || (o[0] == 192 && o[1] == 88 && o[2] == 99)
         || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
         || o[0] >= 240)
 }
@@ -66,13 +67,30 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         return is_public_v4(mapped);
     }
     let seg = ip.segments();
-    if (seg[0] & 0xfe00) == 0xfc00 {
+    // Deprecated IPv4-compatible ::/96 embeds an IPv4 address.
+    if seg[0..6] == [0, 0, 0, 0, 0, 0] {
         return false;
     }
-    if (seg[0] & 0xffc0) == 0xfe80 {
+    // NAT64 well-known prefix 64:ff9b::/96.
+    if seg[0] == 0x0064 && seg[1] == 0xff9b {
         return false;
     }
+    // 6to4 2002::/16 and Teredo 2001::/32 tunnel over IPv4.
+    if seg[0] == 0x2002 {
+        return false;
+    }
+    if seg[0] == 0x2001 && seg[1] == 0x0000 {
+        return false;
+    }
+    // Documentation 2001:db8::/32.
     if seg[0] == 0x2001 && seg[1] == 0x0db8 {
+        return false;
+    }
+    // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10.
+    if (seg[0] & 0xfe00) == 0xfc00
+        || (seg[0] & 0xffc0) == 0xfe80
+        || (seg[0] & 0xffc0) == 0xfec0
+    {
         return false;
     }
     true
@@ -583,10 +601,56 @@ mod tests {
         assert!(!is_public_ip("192.168.0.1".parse().unwrap()));
         assert!(!is_public_ip("169.254.169.254".parse().unwrap()));
         assert!(!is_public_ip("100.64.0.1".parse().unwrap()));
+        assert!(!is_public_ip("192.88.99.1".parse().unwrap()));
         assert!(!is_public_ip("::1".parse().unwrap()));
         assert!(!is_public_ip("fd00::1".parse().unwrap()));
         assert!(!is_public_ip("::ffff:10.0.0.1".parse().unwrap()));
         assert!(is_public_ip("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()));
+        // Tunnelling and translation ranges that embed IPv4 addresses.
+        assert!(!is_public_ip("::7f00:1".parse().unwrap()));
+        assert!(!is_public_ip("::127.0.0.1".parse().unwrap()));
+        assert!(!is_public_ip("64:ff9b::7f00:1".parse().unwrap()));
+        assert!(!is_public_ip("64:ff9b::a00:1".parse().unwrap()));
+        assert!(!is_public_ip("2002:7f00:1::".parse().unwrap()));
+        assert!(!is_public_ip("2002:c0a8:101::1".parse().unwrap()));
+        assert!(!is_public_ip("2001:0:4136:e378:8000:63bf:3fff:fdd2".parse().unwrap()));
+        assert!(!is_public_ip("fec0::1".parse().unwrap()));
+        assert!(!is_public_ip("2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn rejects_tunnelled_ipv6_urls() {
+        for url in [
+            "http://[::127.0.0.1]/",
+            "http://[64:ff9b::7f00:1]/",
+            "http://[2002:7f00:1::]/",
+            "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
+            "http://[fec0::1]/",
+            "http://192.88.99.1/",
+        ] {
+            assert!(ensure_http_url(url).is_err(), "{url} should be blocked");
+        }
+    }
+
+    #[test]
+    fn thumbnail_urls_use_the_same_public_policy() {
+        // A page's og:image pointing at a local or tunnelled address must never
+        // be contacted, even though the page URL itself was public.
+        for url in [
+            "http://127.0.0.1/thumb.png",
+            "http://[::1]/thumb.png",
+            "http://[::ffff:127.0.0.1]/thumb.png",
+            "http://[64:ff9b::a00:1]/thumb.png",
+            "http://169.254.169.254/latest/meta-data/",
+        ] {
+            assert!(fetch_thumbnail(url).is_err(), "{url} should be blocked");
+        }
+        let meta = parse_page_metadata(
+            "<meta property=\"og:image\" content=\"http://[2002:7f00:1::]/t.png\">",
+            "https://example.com/",
+        );
+        assert_eq!(meta.thumbnail_url.as_deref(), Some("http://[2002:7f00:1::]/t.png"));
+        assert!(fetch_link_preview("web_page", "https://127.0.0.1/").is_err());
     }
 
     #[test]

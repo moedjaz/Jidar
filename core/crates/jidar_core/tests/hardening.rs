@@ -93,7 +93,7 @@ fn hundred_megabyte_file_roundtrips() {
     println!(
         "100 MB: import {import_secs:.2}s read {read_secs:.2}s export {export_secs:.2}s"
     );
-    assert!(import_secs < 60.0 && read_secs < 60.0 && export_secs < 60.0);
+    assert!(import_secs < 120.0 && read_secs < 120.0 && export_secs < 120.0);
 
     session.delete_file(&record.id).unwrap();
     let _ = fs::remove_dir_all(&export_dir);

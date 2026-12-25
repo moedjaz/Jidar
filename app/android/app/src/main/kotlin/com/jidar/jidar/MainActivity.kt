@@ -1,10 +1,12 @@
 package com.jidar.jidar
 
 import android.app.NotificationChannel
+import android.content.BroadcastReceiver
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.app.Notification
@@ -46,13 +48,32 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingVaultKey: String? = null
     private var lastSharedText: String? = null
 
+    /// Screen-off always locks the vault, even when a system file picker is
+    /// covering the activity (which pauses it without meaning to background it).
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                runOnUiThread { channel?.invokeMethod("nativeEvent", "screenOff") }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
+        registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
         extractSharedText(intent)
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

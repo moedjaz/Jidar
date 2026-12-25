@@ -51,7 +51,7 @@ class _VaultShellState extends State<VaultShell> {
         builder: (context) => AlertDialog(
           title: const Text('Save shared link?'),
           content: Text(
-            'Another app shared this link with Jidar:\\n\\n$url\\n\\n'
+            'Another app shared this link with Jidar:\n\n$url\n\n'
             'Save it to “${c.currentCollection?.name ?? 'this collection'}”?',
           ),
           actions: [
@@ -404,10 +404,20 @@ class _VaultShellState extends State<VaultShell> {
     }
   }
 
+  Future<T?> _withPicker<T>(Future<T?> Function() action) async {
+    c.beginNativePicker();
+    try {
+      return await action();
+    } finally {
+      c.endNativePicker();
+    }
+  }
+
   Future<void> _importFiles(BuildContext context) async {
-    final picked = await openFiles(acceptedTypeGroups: const [
-      XTypeGroup(label: 'All files'),
-    ]);
+    final picked = await _withPicker(() => openFiles(acceptedTypeGroups: const [
+          XTypeGroup(label: 'All files'),
+        ])) ??
+        const <XFile>[];
     for (final file in picked) {
       final bytes = await file.readAsBytes();
       await c.importFile(file.name, _mimeFor(file.name), bytes);
@@ -523,7 +533,7 @@ class _VaultShellState extends State<VaultShell> {
         await _moveFileInto(context, file);
         break;
       case 'export':
-        final location = await getSaveLocation(suggestedName: file.name);
+        final location = await _withPicker(() => getSaveLocation(suggestedName: file.name));
         if (location != null) await c.exportFile(file.id, location.path);
         break;
       case 'favourite':
@@ -1270,9 +1280,10 @@ class _VaultShellState extends State<VaultShell> {
                   FilledButton.icon(
                     key: const Key('attach-scan'),
                     onPressed: () async {
-                      final picked = await openFiles(
+                      final picked = await _withPicker(() => openFiles(
                         acceptedTypeGroups: const [XTypeGroup(label: 'All files')],
-                      );
+                      )) ??
+                          const <XFile>[];
                       for (final file in picked) {
                         final bytes = await file.readAsBytes();
                         final imported = await c.importFile(file.name, _mimeForScan(file.name), bytes);
@@ -2925,12 +2936,12 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _backupNow(BuildContext context) async {
     final now = DateTime.now();
     final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
-    final location = await getSaveLocation(
+    final location = await _withPicker(() => getSaveLocation(
       suggestedName: 'jidar-backup-$stamp.jbkp',
       acceptedTypeGroups: const [
         XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
       ],
-    );
+    ));
     if (location == null) return;
     try {
       final info = await c.createBackup(location.path);
@@ -3000,12 +3011,12 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<XFile?> _pickBackup(BuildContext context) async {
-    return openFile(
+    return _withPicker(() => openFile(
       confirmButtonText: 'Select backup',
       acceptedTypeGroups: const [
         XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
       ],
-    );
+    ));
   }
 
   Future<void> _verifyBackup(BuildContext context) async {
@@ -3038,7 +3049,7 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _restoreBackup(BuildContext context) async {
     final file = await _pickBackup(context);
     if (file == null) return;
-    final destinationDir = await getDirectoryPath(confirmButtonText: 'Restore here');
+    final destinationDir = await _withPicker(() => getDirectoryPath(confirmButtonText: 'Restore here'));
     if (destinationDir == null || !context.mounted) return;
     final secret = await _promptSecret(context, title: 'Restore backup');
     if (secret == null) return;
@@ -3139,7 +3150,48 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _rotateRecovery(BuildContext context) async {
-    final phrase = await c.rotateRecoveryPhrase();
+    final passphrase = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Replace recovery phrase?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'A new 24-word phrase replaces the current one. The old phrase stops working '
+              'immediately, so anything that only knows the old phrase will be locked out.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('rotate-passphrase-field'),
+              controller: passphrase,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Current passphrase'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('rotate-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Replace phrase'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    if (passphrase.text.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter your current passphrase.')),
+        );
+      }
+      return;
+    }
+    final phrase = await c.rotateRecoveryPhrase(passphrase.text);
     if (!context.mounted) return;
     if (phrase == null) {
       ScaffoldMessenger.of(context).showSnackBar(

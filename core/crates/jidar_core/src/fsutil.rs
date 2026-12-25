@@ -19,15 +19,28 @@ pub fn temp_sibling(path: &Path) -> PathBuf {
     }
 }
 
-/// Writes `bytes` to a sibling temp file and renames it over `path`, so an
-/// interrupted write never leaves a partial or truncated file at `path`.
+/// Writes `bytes` to a sibling temp file, flushes it to disk and renames it over
+/// `path`, so an interrupted write never leaves a partial or truncated file at
+/// `path`.
 pub fn write_atomic(path: &Path, bytes: &[u8], context: &str) -> Result<()> {
+    write_atomic_inner(path, bytes, context, true)
+}
+
+/// Same staged write without the final flush: the rename still makes it atomic,
+/// and large user-chosen exports do not pay for a full disk sync.
+pub fn write_atomic_relaxed(path: &Path, bytes: &[u8], context: &str) -> Result<()> {
+    write_atomic_inner(path, bytes, context, false)
+}
+
+fn write_atomic_inner(path: &Path, bytes: &[u8], context: &str, sync: bool) -> Result<()> {
     let tmp = temp_sibling(path);
     let result = (|| -> Result<()> {
         let mut file = fs::File::create(&tmp).map_err(|e| io_error(context, &tmp, &e))?;
         file.write_all(bytes)
             .map_err(|e| io_error(context, &tmp, &e))?;
-        file.sync_all().map_err(|e| io_error(context, &tmp, &e))?;
+        if sync {
+            file.sync_all().map_err(|e| io_error(context, &tmp, &e))?;
+        }
         Ok(())
     })();
     if let Err(err) = result {

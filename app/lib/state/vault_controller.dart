@@ -18,13 +18,14 @@ enum ItemViewMode { list, grid }
 
 /// Application state for one vault window. All cryptography happens in the backend;
 /// this controller only drives the UI and the auto-lock timer.
-class VaultController extends ChangeNotifier {
+class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   VaultController({
     required this.backend,
     required this.vaultPath,
     this.autoLockSeconds = 300,
     this.appearance = ThemeMode.system,
   }) {
+    WidgetsBinding.instance.addObserver(this);
     PlatformBridge.ensureInitialized();
     PlatformBridge.onEvent = _onNativeEvent;
     AndroidBridge.ensureInitialized();
@@ -32,6 +33,12 @@ class VaultController extends ChangeNotifier {
       if (_handle != null) {
         _pendingSharedLink = text;
         notifyListeners();
+      }
+    };
+    AndroidBridge.onEvent = (event) {
+      // Screen-off always locks, even while a system picker is open.
+      if (event == 'screenOff' && _handle != null) {
+        lock();
       }
     };
   }
@@ -82,6 +89,7 @@ class VaultController extends ChangeNotifier {
   bool _notificationTitles = false;
   String? _pendingSharedLink;
   bool _unlockedWithRecovery = false;
+  int _nativePickerDepth = 0;
   bool _expiryReminders = true;
   bool _trayEnabled = false;
   bool _helloEnrolled = false;
@@ -187,6 +195,21 @@ class VaultController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Leaving the app (backgrounding on Android, minimising or hiding on the
+  /// desktop) locks the vault at once. A system file picker pauses the Android
+  /// activity without backgrounding it, so that pause is skipped; screen-off
+  /// still locks through the native event.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      if (_handle != null && !nativePickerOpen) {
+        lock();
+      }
+    }
+  }
+
   /// Locks immediately when Windows locks the session or the machine sleeps/wakes.
   void _onNativeEvent(String event) {
     if (event == 'sessionLocked' ||
@@ -283,6 +306,16 @@ class VaultController extends ChangeNotifier {
     _busy = false;
     _resetAutoLock();
     notifyListeners();
+  }
+
+  /// True while a system file picker (SAF) is open on top of Jidar. Android
+  /// pauses the activity for the picker; that pause must not lock the vault.
+  bool get nativePickerOpen => _nativePickerDepth > 0;
+
+  void beginNativePicker() => _nativePickerDepth++;
+
+  void endNativePicker() {
+    if (_nativePickerDepth > 0) _nativePickerDepth--;
   }
 
   /// Saves the link shared from another app after the user confirmed it.
@@ -1259,12 +1292,13 @@ class VaultController extends ChangeNotifier {
     }
   }
 
-  /// Issues a fresh recovery phrase; the old one stops working immediately.
-  Future<String?> rotateRecoveryPhrase() async {
+  /// Issues a fresh recovery phrase after re-verifying the current passphrase;
+  /// the old phrase stops working immediately.
+  Future<String?> rotateRecoveryPhrase(String currentPassphrase) async {
     final handle = _handle;
     if (handle == null) return null;
     try {
-      return await backend.rotateRecoveryPhrase(handle);
+      return await backend.rotateRecoveryPhrase(handle, currentPassphrase);
     } catch (e) {
       _error = _friendly(e);
       notifyListeners();
@@ -1278,7 +1312,7 @@ class VaultController extends ChangeNotifier {
       return 'Too many attempts. Wait a moment and try again.';
     }
     if (text.contains('does not match this vault database')) {
-      return 'This vault\\u2019s files do not match each other. Restore a backup or check the vault folder.';
+      return 'This vault’s files do not match each other. Restore a backup or check the vault folder.';
     }
     if (text.contains('vault database is missing')) {
       return 'The vault database is missing. Restore a backup to recover your vault.';
@@ -1307,6 +1341,7 @@ class VaultController extends ChangeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _autoLockTimer?.cancel();
     _clipboardTimer?.cancel();
     // Best effort: clear a copied secret when the window closes.

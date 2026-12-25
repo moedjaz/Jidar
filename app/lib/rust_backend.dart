@@ -83,8 +83,8 @@ class RustVaultBackend implements VaultBackend {
       );
 
   @override
-  Future<String> rotateRecoveryPhrase(int handle) =>
-      rust.rotateRecoveryPhrase(handle: _h(handle));
+  Future<String> rotateRecoveryPhrase(int handle, String currentPassphrase) =>
+      rust.rotateRecoveryPhrase(handle: _h(handle), currentPassphrase: currentPassphrase);
 
   @override
   Future<bool> sessionUnlockedWithRecovery(int handle) =>

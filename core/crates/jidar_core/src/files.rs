@@ -339,7 +339,7 @@ impl Session {
     /// Decrypts a file and writes its plaintext to `destination` on explicit user request.
     pub fn export_file(&self, file_id: &str, destination: &str) -> Result<()> {
         let plaintext = self.read_file(file_id)?;
-        crate::fsutil::write_atomic(
+        crate::fsutil::write_atomic_relaxed(
             std::path::Path::new(destination),
             &plaintext[..],
             "cannot export file",

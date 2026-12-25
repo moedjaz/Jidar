@@ -353,3 +353,54 @@ fn h2_link_input_rejects_local_targets() {
     }
     assert!(normalize_link("https://example.com/article").is_ok());
 }
+
+#[test]
+fn n1_document_favourites_and_tags_resolve_their_collection() {
+    let (vault, _phrase, _dir) = create_vault("n1");
+    let session = vault.unlock(PASS).unwrap();
+    let collection = session.create_collection("Docs", "folder", "#111111", 0).unwrap();
+    let doc = session
+        .create_document(
+            &collection.id,
+            None,
+            "passport",
+            "Passport",
+            "P123",
+            None,
+            None,
+            "",
+            &[],
+        )
+        .unwrap();
+    let tag = session.create_tag(&collection.id, "Personal", "#ffffff").unwrap();
+
+    assert!(session.add_favourite(&collection.id, "document", &doc.id).is_ok());
+    let favourites = session.list_favourites(&collection.id).unwrap();
+    assert!(favourites.iter().any(|(t, id)| t == "document" && id == &doc.id));
+    assert!(session.add_item_tag("document", &doc.id, &tag.id).is_ok());
+    let tags = session.list_item_tags(&collection.id).unwrap();
+    assert!(tags
+        .iter()
+        .any(|(t, id, tid)| t == "document" && id == &doc.id && tid == &tag.id));
+    session.remove_item_tag("document", &doc.id, &tag.id).unwrap();
+    assert!(session.list_item_tags(&collection.id).unwrap().is_empty());
+}
+
+#[test]
+fn n2_recovery_rotation_requires_the_current_passphrase() {
+    let dir = temp_dir("n2");
+    let path = dir.to_str().unwrap().to_string();
+    let old_phrase = api::create_vault(path.clone(), PASS.to_string()).unwrap();
+    let handle = api::unlock_vault(path.clone(), PASS.to_string()).unwrap();
+
+    let err = api::rotate_recovery_phrase(handle, "wrong passphrase".into()).unwrap_err();
+    assert_eq!(err, "invalid credentials");
+    assert!(api::unlock_vault_with_recovery(path.clone(), old_phrase.clone()).is_ok());
+
+    let new_phrase = api::rotate_recovery_phrase(handle, PASS.to_string()).unwrap();
+    assert_ne!(new_phrase, old_phrase);
+    api::lock_vault(handle).unwrap();
+    assert!(api::unlock_vault_with_recovery(path.clone(), old_phrase).is_err());
+    assert!(api::unlock_vault_with_recovery(path, new_phrase).is_ok());
+}
+

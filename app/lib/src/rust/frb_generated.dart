@@ -488,7 +488,10 @@ abstract class RustLibApi extends BaseApi {
     required String passphrase,
   });
 
-  Future<String> crateApiRotateRecoveryPhrase({required BigInt handle});
+  Future<String> crateApiRotateRecoveryPhrase({
+    required BigInt handle,
+    required String currentPassphrase,
+  });
 
   Future<List<BridgeGlobalHit>> crateApiRunSmartFolder({
     required BigInt handle,
@@ -3201,12 +3204,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<String> crateApiRotateRecoveryPhrase({required BigInt handle}) {
+  Future<String> crateApiRotateRecoveryPhrase({
+    required BigInt handle,
+    required String currentPassphrase,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_64(handle, serializer);
+          sse_encode_String(currentPassphrase, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -3219,7 +3226,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiRotateRecoveryPhraseConstMeta,
-        argValues: [handle],
+        argValues: [handle, currentPassphrase],
         apiImpl: this,
       ),
     );
@@ -3228,7 +3235,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiRotateRecoveryPhraseConstMeta =>
       const TaskConstMeta(
         debugName: "rotate_recovery_phrase",
-        argNames: ["handle"],
+        argNames: ["handle", "currentPassphrase"],
       );
 
   @override
