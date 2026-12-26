@@ -170,7 +170,7 @@ fn m3_missing_or_foreign_database_fails_closed() {
 
 #[test]
 fn m1_kdf_policy_bounds_are_enforced() {
-    let mut params = KdfParams::fast_for_tests();
+    let params = KdfParams::fast_for_tests();
     params.validate().unwrap();
 
     let mut weak = params.clone();
@@ -338,6 +338,18 @@ fn l8_fetch_setting_is_enforced_in_core() {
     let (kind, url) = session.enrichment_target(&link.id).unwrap();
     assert_eq!(kind, "web_page");
     assert!(url.starts_with("https://"));
+}
+
+#[test]
+fn n4_pre_release_backup_format_reports_a_plain_message() {
+    let dir = temp_dir("n4");
+    let path = dir.join("old.jbkp");
+    let mut bytes = b"JIDBKP01".to_vec();
+    bytes.extend_from_slice(&[0u8; 64]);
+    fs::write(&path, &bytes).unwrap();
+    let err = jidar_core::backup::verify_backup(path.to_str().unwrap(), PASS).unwrap_err();
+    assert!(matches!(err, JidarError::Storage(_)), "{err:?}");
+    assert!(err.to_string().contains("older pre-release build"), "{err}");
 }
 
 #[test]

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jidar/fake_backend.dart';
 import 'package:jidar/main.dart';
+import 'package:jidar/platform/android_bridge.dart';
 import 'package:jidar/platform/platform_bridge.dart';
 import 'package:jidar/state/vault_controller.dart';
 import 'package:material_ui/material_ui.dart';
@@ -585,6 +586,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.unlocked, isFalse);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    // Even with the picker open, leaving for another task (Home / app switch)
+    // locks through the native user-left event.
+    expect(await controller.unlock('correct-secret'), isTrue);
+    controller.beginNativePicker();
+    AndroidBridge.onEvent?.call('userLeft');
+    await tester.pumpAndSettle();
+    expect(controller.unlocked, isFalse);
+    controller.endNativePicker();
   });
 
   testWidgets('narrow layout uses bottom navigation and the more sheet', (tester) async {

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.app.Notification
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -47,6 +48,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingSecret: ByteArray? = null
     private var pendingVaultKey: String? = null
     private var lastSharedText: String? = null
+    private var pickerStartedAt = 0L
 
     /// Screen-off always locks the vault, even when a system file picker is
     /// covering the activity (which pauses it without meaning to background it).
@@ -74,6 +76,15 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (_: Exception) {
         }
         super.onDestroy()
+    }
+
+    /// Home or app switching leaves the task; the picker's own launch is the
+    /// only user-leave allowed while the vault stays unlocked.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (SystemClock.elapsedRealtime() - pickerStartedAt > 3000L) {
+            channel?.invokeMethod("nativeEvent", "userLeft")
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -128,6 +139,10 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 "requestNotificationPermission" -> {
                     requestNotificationPermission()
+                    result.success(null)
+                }
+                "pickerStarted" -> {
+                    pickerStartedAt = SystemClock.elapsedRealtime()
                     result.success(null)
                 }
                 "takeSharedText" -> {

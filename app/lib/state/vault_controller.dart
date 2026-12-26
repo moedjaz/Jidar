@@ -36,8 +36,9 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       }
     };
     AndroidBridge.onEvent = (event) {
-      // Screen-off always locks, even while a system picker is open.
-      if (event == 'screenOff' && _handle != null) {
+      // Screen-off and leaving the app for another task always lock, even
+      // while a system file picker launched by Jidar is open.
+      if ((event == 'screenOff' || event == 'userLeft') && _handle != null) {
         lock();
       }
     };
@@ -312,7 +313,10 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   /// pauses the activity for the picker; that pause must not lock the vault.
   bool get nativePickerOpen => _nativePickerDepth > 0;
 
-  void beginNativePicker() => _nativePickerDepth++;
+  void beginNativePicker() {
+    _nativePickerDepth++;
+    AndroidBridge.pickerStarted();
+  }
 
   void endNativePicker() {
     if (_nativePickerDepth > 0) _nativePickerDepth--;

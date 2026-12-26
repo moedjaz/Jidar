@@ -328,6 +328,13 @@ fn parse_backup(path: &str) -> Result<ParsedBackup> {
     }
     let mut head = [0u8; 12];
     file.read_exact(&mut head).map_err(|_| JidarError::Integrity)?;
+    if &head[..8] == b"JIDBKP01" {
+        return Err(JidarError::Storage(
+            "this backup was written by an older pre-release build (format 1) and is not \
+             supported; re-create the backup from the vault"
+                .into(),
+        ));
+    }
     if &head[..8] != BACKUP_MAGIC {
         return Err(JidarError::Integrity);
     }

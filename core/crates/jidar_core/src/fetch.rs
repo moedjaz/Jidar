@@ -67,30 +67,19 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         return is_public_v4(mapped);
     }
     let seg = ip.segments();
-    // Deprecated IPv4-compatible ::/96 embeds an IPv4 address.
-    if seg[0..6] == [0, 0, 0, 0, 0, 0] {
-        return false;
-    }
-    // NAT64 well-known prefix 64:ff9b::/96.
-    if seg[0] == 0x0064 && seg[1] == 0xff9b {
+    // Allowlist: only global unicast 2000::/3. This rejects everything that can
+    // embed or translate IPv4 (::/96 IPv4-compatible, ::ffff:0:0/96
+    // IPv4-translated, 64:ff9b::/96 NAT64), plus site-local, ULA, link-local and
+    // loopback ranges.
+    if (seg[0] & 0xe000) != 0x2000 {
         return false;
     }
     // 6to4 2002::/16 and Teredo 2001::/32 tunnel over IPv4.
     if seg[0] == 0x2002 {
         return false;
     }
-    if seg[0] == 0x2001 && seg[1] == 0x0000 {
-        return false;
-    }
-    // Documentation 2001:db8::/32.
-    if seg[0] == 0x2001 && seg[1] == 0x0db8 {
-        return false;
-    }
-    // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10.
-    if (seg[0] & 0xfe00) == 0xfc00
-        || (seg[0] & 0xffc0) == 0xfe80
-        || (seg[0] & 0xffc0) == 0xfec0
-    {
+    // Teredo 2001::/32 and documentation 2001:db8::/32.
+    if seg[0] == 0x2001 && (seg[1] == 0x0000 || seg[1] == 0x0db8) {
         return false;
     }
     true
@@ -607,6 +596,8 @@ mod tests {
         assert!(!is_public_ip("::ffff:10.0.0.1".parse().unwrap()));
         assert!(is_public_ip("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()));
         // Tunnelling and translation ranges that embed IPv4 addresses.
+        assert!(!is_public_ip("::ffff:0:7f00:1".parse().unwrap()));
+        assert!(!is_public_ip("::ffff:0:a00:1".parse().unwrap()));
         assert!(!is_public_ip("::7f00:1".parse().unwrap()));
         assert!(!is_public_ip("::127.0.0.1".parse().unwrap()));
         assert!(!is_public_ip("64:ff9b::7f00:1".parse().unwrap()));

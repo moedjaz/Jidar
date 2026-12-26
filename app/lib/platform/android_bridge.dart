@@ -95,6 +95,16 @@ class AndroidBridge {
     } catch (_) {}
   }
 
+  /// Tells the activity that a system file picker is being opened, so the
+  /// immediate user-leave hint caused by the picker itself is not treated as
+  /// backgrounding.
+  static Future<void> pickerStarted() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod<void>('pickerStarted');
+    } catch (_) {}
+  }
+
   static Future<void> requestNotificationPermission() async {
     if (!supported) return;
     try {
