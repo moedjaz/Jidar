@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `registry`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `with_session_mut`, `with_session`
+// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `register`, `registry_lock`, `registry`, `session`, `throttled`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `with_session`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
@@ -44,12 +44,42 @@ Future<BigInt> unlockVaultWithRecovery({
 Future<void> lockVault({required BigInt handle}) =>
     RustLib.instance.api.crateApiLockVault(handle: handle);
 
+/// Changes the passphrase after verifying the current one against the vault header.
 Future<void> changePassphrase({
   required BigInt handle,
+  required String currentPassphrase,
   required String newPassphrase,
 }) => RustLib.instance.api.crateApiChangePassphrase(
   handle: handle,
+  currentPassphrase: currentPassphrase,
   newPassphrase: newPassphrase,
+);
+
+/// Resets the passphrase for a session that was opened with the recovery
+/// phrase, after re-verifying that phrase.
+Future<void> resetPassphraseWithRecovery({
+  required BigInt handle,
+  required String phrase,
+  required String newPassphrase,
+}) => RustLib.instance.api.crateApiResetPassphraseWithRecovery(
+  handle: handle,
+  phrase: phrase,
+  newPassphrase: newPassphrase,
+);
+
+/// True when this session was opened with the recovery phrase.
+Future<bool> sessionUnlockedWithRecovery({required BigInt handle}) =>
+    RustLib.instance.api.crateApiSessionUnlockedWithRecovery(handle: handle);
+
+/// Issues a fresh recovery phrase and invalidates the previous one. The
+/// current passphrase is re-verified so an unattended unlocked session cannot
+/// mint a durable recovery credential on its own.
+Future<String> rotateRecoveryPhrase({
+  required BigInt handle,
+  required String currentPassphrase,
+}) => RustLib.instance.api.crateApiRotateRecoveryPhrase(
+  handle: handle,
+  currentPassphrase: currentPassphrase,
 );
 
 Future<List<BridgeCollection>> listCollections({required BigInt handle}) =>
@@ -674,6 +704,8 @@ Future<BridgeLink> updateLink({
 );
 
 /// Fetches metadata for a link over the network (the only network path in Jidar).
+/// The download runs outside the session lock so the vault stays responsive and
+/// can be locked while it is in flight.
 Future<BridgeLink> enrichLink({
   required BigInt handle,
   required String linkId,
@@ -783,10 +815,11 @@ Future<List<BridgeGlobalHit>> runSmartFolder({
   smartFolderId: smartFolderId,
 );
 
-/// Creates (or replaces) the platform unlock wrap and returns its 32-byte secret as hex.
-/// The caller must gate this secret behind the OS user-presence check and store it
-/// protected by the OS (DPAPI on Windows).
-Future<String> biometricEnroll({required BigInt handle}) =>
+/// Creates (or replaces) the platform unlock wrap and returns its 32-byte secret
+/// as opaque bytes. The caller must gate this secret behind the OS user-presence
+/// check, store it protected by the OS (DPAPI on Windows, the Keystore on
+/// Android) and zeroize its copy as soon as it is stored.
+Future<Uint8List> biometricEnroll({required BigInt handle}) =>
     RustLib.instance.api.crateApiBiometricEnroll(handle: handle);
 
 /// True when the vault at `path` has a platform unlock wrap enrolled.
@@ -794,16 +827,16 @@ Future<bool> biometricEnrolled({required String path}) =>
     RustLib.instance.api.crateApiBiometricEnrolled(path: path);
 
 /// Removes the platform unlock wrap. The passphrase and recovery phrase still work.
-Future<void> biometricDisable({required String path}) =>
-    RustLib.instance.api.crateApiBiometricDisable(path: path);
+Future<void> biometricDisable({required BigInt handle}) =>
+    RustLib.instance.api.crateApiBiometricDisable(handle: handle);
 
 /// Unlocks a vault with a platform unlock secret and returns a session handle.
 Future<BigInt> unlockVaultWithBiometric({
   required String path,
-  required String secretHex,
+  required List<int> secret,
 }) => RustLib.instance.api.crateApiUnlockVaultWithBiometric(
   path: path,
-  secretHex: secretHex,
+  secret: secret,
 );
 
 class BridgeBackupInfo {

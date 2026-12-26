@@ -31,12 +31,51 @@ class _VaultShellState extends State<VaultShell> {
   bool _dragging = false;
 
   VaultController get c => widget.controller;
+  bool _sharedDialogOpen = false;
+
+  void _maybeConfirmSharedLink(BuildContext context) {
+    if (_sharedDialogOpen || c.pendingSharedLink == null) return;
+    _sharedDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _sharedDialogOpen = false;
+        return;
+      }
+      final url = c.pendingSharedLink;
+      if (url == null) {
+        _sharedDialogOpen = false;
+        return;
+      }
+      final save = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Save shared link?'),
+          content: Text(
+            'Another app shared this link with Jidar:\n\n$url\n\n'
+            'Save it to “${c.currentCollection?.name ?? 'this collection'}”?',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Discard')),
+            FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Save')),
+          ],
+        ),
+      );
+      _sharedDialogOpen = false;
+      if (!mounted) return;
+      if (save == true) {
+        await c.acceptSharedLink();
+      } else {
+        c.dismissSharedLink();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) {
+        _maybeConfirmSharedLink(context);
         final narrow = MediaQuery.sizeOf(context).width < 720;
         final body = _dragging
             ? Container(
@@ -365,10 +404,20 @@ class _VaultShellState extends State<VaultShell> {
     }
   }
 
+  Future<T?> _withPicker<T>(Future<T?> Function() action) async {
+    c.beginNativePicker();
+    try {
+      return await action();
+    } finally {
+      c.endNativePicker();
+    }
+  }
+
   Future<void> _importFiles(BuildContext context) async {
-    final picked = await openFiles(acceptedTypeGroups: const [
-      XTypeGroup(label: 'All files'),
-    ]);
+    final picked = await _withPicker(() => openFiles(acceptedTypeGroups: const [
+          XTypeGroup(label: 'All files'),
+        ])) ??
+        const <XFile>[];
     for (final file in picked) {
       final bytes = await file.readAsBytes();
       await c.importFile(file.name, _mimeFor(file.name), bytes);
@@ -484,7 +533,7 @@ class _VaultShellState extends State<VaultShell> {
         await _moveFileInto(context, file);
         break;
       case 'export':
-        final location = await getSaveLocation(suggestedName: file.name);
+        final location = await _withPicker(() => getSaveLocation(suggestedName: file.name));
         if (location != null) await c.exportFile(file.id, location.path);
         break;
       case 'favourite':
@@ -1231,9 +1280,10 @@ class _VaultShellState extends State<VaultShell> {
                   FilledButton.icon(
                     key: const Key('attach-scan'),
                     onPressed: () async {
-                      final picked = await openFiles(
+                      final picked = await _withPicker(() => openFiles(
                         acceptedTypeGroups: const [XTypeGroup(label: 'All files')],
-                      );
+                      )) ??
+                          const <XFile>[];
                       for (final file in picked) {
                         final bytes = await file.readAsBytes();
                         final imported = await c.importFile(file.name, _mimeForScan(file.name), bytes);
@@ -2708,6 +2758,13 @@ class _VaultShellState extends State<VaultShell> {
             title: const Text('Change passphrase'),
             onTap: () => _changePassphrase(context),
           ),
+          ListTile(
+            key: const Key('rotate-recovery'),
+            leading: const Icon(Icons.autorenew),
+            title: const Text('Replace recovery phrase'),
+            subtitle: const Text('Issues a new 24-word phrase. The old phrase stops working.'),
+            onTap: () => _rotateRecovery(context),
+          ),
           const SizedBox(height: 12),
           Text('Links', style: theme.textTheme.titleMedium),
           ListTile(
@@ -2798,11 +2855,22 @@ class _VaultShellState extends State<VaultShell> {
               onChanged: (v) => c.setExpiryReminders(v),
             ),
           ),
+          if (c.expiryReminders)
+            ListTile(
+              key: const Key('notification-titles-tile'),
+              leading: const Icon(Icons.title),
+              title: const Text('Show item titles in reminders'),
+              subtitle: const Text('Off: reminders only say how many items are due soon.'),
+              trailing: Switch(
+                value: c.notificationTitles,
+                onChanged: (v) => c.setNotificationTitles(v),
+              ),
+            ),
           ListTile(
             key: const Key('tray-tile'),
             leading: const Icon(Icons.minimize_outlined),
             title: const Text('Keep running in the tray'),
-            subtitle: const Text('Closing the window hides Jidar to the notification area.'),
+            subtitle: const Text('Closing the window hides Jidar in the notification area and locks the vault.'),
             trailing: Switch(
               value: c.trayEnabled,
               onChanged: (v) => c.setTrayEnabled(v),
@@ -2868,12 +2936,12 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _backupNow(BuildContext context) async {
     final now = DateTime.now();
     final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
-    final location = await getSaveLocation(
+    final location = await _withPicker(() => getSaveLocation(
       suggestedName: 'jidar-backup-$stamp.jbkp',
       acceptedTypeGroups: const [
         XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
       ],
-    );
+    ));
     if (location == null) return;
     try {
       final info = await c.createBackup(location.path);
@@ -2943,12 +3011,12 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<XFile?> _pickBackup(BuildContext context) async {
-    return openFile(
+    return _withPicker(() => openFile(
       confirmButtonText: 'Select backup',
       acceptedTypeGroups: const [
         XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
       ],
-    );
+    ));
   }
 
   Future<void> _verifyBackup(BuildContext context) async {
@@ -2981,7 +3049,7 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _restoreBackup(BuildContext context) async {
     final file = await _pickBackup(context);
     if (file == null) return;
-    final destinationDir = await getDirectoryPath(confirmButtonText: 'Restore here');
+    final destinationDir = await _withPicker(() => getDirectoryPath(confirmButtonText: 'Restore here'));
     if (destinationDir == null || !context.mounted) return;
     final secret = await _promptSecret(context, title: 'Restore backup');
     if (secret == null) return;
@@ -3011,21 +3079,29 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _changePassphrase(BuildContext context) async {
+    final recovery = c.unlockedWithRecovery;
     final current = TextEditingController();
     final next = TextEditingController();
     final confirm = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Change passphrase'),
+        title: Text(recovery ? 'Set a new passphrase' : 'Change passphrase'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
-              controller: current,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Current passphrase'),
-            ),
+            if (recovery)
+              TextField(
+                controller: current,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Recovery phrase'),
+              )
+            else
+              TextField(
+                controller: current,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Current passphrase'),
+              ),
             const SizedBox(height: 8),
             TextField(
               controller: next,
@@ -3055,12 +3131,94 @@ class _VaultShellState extends State<VaultShell> {
       }
       return;
     }
-    final done = await c.changePassphrase(next.text);
+    if (!recovery && current.text.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter your current passphrase.')),
+        );
+      }
+      return;
+    }
+    final done = recovery
+        ? await c.resetPassphraseWithRecovery(current.text, next.text)
+        : await c.changePassphrase(current.text, next.text);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(done ? 'Passphrase changed.' : (c.error ?? 'Could not change passphrase.'))),
       );
     }
+  }
+
+  Future<void> _rotateRecovery(BuildContext context) async {
+    final passphrase = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Replace recovery phrase?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'A new 24-word phrase replaces the current one. The old phrase stops working '
+              'immediately, so anything that only knows the old phrase will be locked out.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('rotate-passphrase-field'),
+              controller: passphrase,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Current passphrase'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('rotate-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Replace phrase'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    if (passphrase.text.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter your current passphrase.')),
+        );
+      }
+      return;
+    }
+    final phrase = await c.rotateRecoveryPhrase(passphrase.text);
+    if (!context.mounted) return;
+    if (phrase == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(c.error ?? 'Could not replace the recovery phrase.')),
+      );
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('New recovery phrase'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Write this down now. It is shown once and the previous phrase no longer works.',
+            ),
+            const SizedBox(height: 12),
+            SelectableText(phrase),
+          ],
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
+        ],
+      ),
+    );
   }
 
   Future<String?> _promptText(

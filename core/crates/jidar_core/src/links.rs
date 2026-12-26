@@ -104,6 +104,15 @@ pub fn normalize_link(raw: &str) -> Result<(String, String)> {
     if host.is_empty() || !host.contains('.') && host != "localhost" {
         return Err(JidarError::Storage("invalid URL".into()));
     }
+    if host
+        .split('.')
+        .any(|label| label.is_empty() || label.starts_with('-') || label.ends_with('-'))
+    {
+        return Err(JidarError::Storage("invalid URL".into()));
+    }
+    crate::fetch::ensure_public_url(&parsed).map_err(|_| {
+        JidarError::Storage("local and private network addresses cannot be saved".into())
+    })?;
 
     if youtube_host(&host) {
         let path = parsed.path().to_string();
@@ -130,12 +139,15 @@ pub fn normalize_link(raw: &str) -> Result<(String, String)> {
             ));
         }
         if path == "/watch" && has_valid_query(&parsed, "v") {
-            let mut out = String::from("https://www.youtube.com/watch?");
             let v = parsed
                 .query_pairs()
                 .find(|(k, _)| k == "v")
                 .map(|(_, v)| v.to_string())
                 .unwrap_or_default();
+            if !is_video_id(&v) {
+                return Ok(("web_page".into(), parsed.to_string()));
+            }
+            let mut out = String::from("https://www.youtube.com/watch?");
             out.push_str(&format!("v={}", urlencode_component(&v)));
             if let Some((_, t)) = parsed.query_pairs().find(|(k, _)| k == "t" || k == "start") {
                 if !t.is_empty() {
@@ -456,22 +468,25 @@ impl Session {
         Ok(out)
     }
 
-    /// Fetches public metadata (and a thumbnail) for a saved link and stores it encrypted.
-    ///
-    /// This is the only place a saved link causes network traffic, and only when called.
-    /// Network failures leave the link `pending` so it can be enriched later.
-    pub fn enrich_link(&self, link_id: &str) -> Result<Link> {
+    /// Checks the privacy setting and returns what the network fetch should
+    /// request. Reading this under the session lock and fetching outside it
+    /// keeps the vault responsive and lockable while a page download is running.
+    pub fn enrichment_target(&self, link_id: &str) -> Result<(String, String)> {
+        if self.get_setting(FETCH_METADATA_SETTING, "true")? == "false" {
+            return Err(JidarError::Storage("metadata fetching is disabled".into()));
+        }
         let link = self.link_row(link_id)?;
-        let fetched = match link.kind.as_str() {
-            "youtube_video" => fetch::fetch_youtube_video(&link.url),
-            _ => fetch::fetch_page_metadata(&link.url),
-        }?;
-        let fetched = if fetched.title.trim().is_empty() && fetched.description.trim().is_empty() {
-            return Err(JidarError::Storage("no metadata found on page".into()));
-        } else {
-            fetched
-        };
+        Ok((link.kind, link.url))
+    }
 
+    /// Stores fetched metadata (and an optional thumbnail) for a link. Touches no network.
+    pub fn apply_enrichment(
+        &self,
+        link_id: &str,
+        fetched: fetch::FetchedMetadata,
+        thumbnail: Option<Vec<u8>>,
+    ) -> Result<Link> {
+        let link = self.link_row(link_id)?;
         let metadata = LinkMetadataBlob {
             description: fetched.description.clone(),
             site: fetched.site.clone(),
@@ -515,20 +530,18 @@ impl Session {
             .flatten();
         let mut thumb_id: Option<String> = old_thumb.clone();
         if !link.has_thumbnail {
-            if let Some(thumb_url) = fetched.thumbnail_url.as_deref() {
-                if let Ok(image) = fetch::fetch_thumbnail(thumb_url) {
-                    let id = random_hex(16);
-                    let thumb_key = self.thumbnail_key()?;
-                    if self
-                        .link_blob_store()
-                        .write(&thumb_key, &id, &image)
-                        .is_ok()
-                    {
-                        if let Some(old) = old_thumb.as_deref() {
-                            let _ = self.link_blob_store().delete(old);
-                        }
-                        thumb_id = Some(id);
+            if let Some(image) = thumbnail {
+                let id = random_hex(16);
+                let thumb_key = self.thumbnail_key()?;
+                if self
+                    .link_blob_store()
+                    .write(&thumb_key, &id, &image)
+                    .is_ok()
+                {
+                    if let Some(old) = old_thumb.as_deref() {
+                        let _ = self.link_blob_store().delete(old);
                     }
+                    thumb_id = Some(id);
                 }
             }
         }
@@ -553,6 +566,14 @@ impl Session {
         let updated = self.link_row(link_id)?;
         self.reindex_link(&updated)?;
         Ok(updated)
+    }
+
+    /// Convenience wrapper that fetches and stores in one call. The bridge splits
+    /// the two steps so the network never runs under the session lock.
+    pub fn enrich_link(&self, link_id: &str) -> Result<Link> {
+        let (kind, url) = self.enrichment_target(link_id)?;
+        let (fetched, thumbnail) = fetch::fetch_link_preview(&kind, &url)?;
+        self.apply_enrichment(link_id, fetched, thumbnail)
     }
 
     /// Marks a link as failed after an enrichment attempt that returned unusable data.

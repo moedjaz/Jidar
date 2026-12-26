@@ -27,6 +27,19 @@ impl Session {
         name: &str,
     ) -> Result<Folder> {
         let _ = self.unlock_collection_key(collection_id)?;
+        if let Some(parent) = parent_id {
+            let parent_collection: Option<String> = self
+                .conn()?
+                .query_row(
+                    "SELECT collection_id FROM folders WHERE id = ?1",
+                    params![parent],
+                    |r| r.get(0),
+                )
+                .ok();
+            if parent_collection.as_deref() != Some(collection_id) {
+                return Err(JidarError::NotFound(format!("folder {parent}")));
+            }
+        }
         let meta_key = self.master()?.meta_key();
         let id = random_hex(16);
         let name_blob = seal_text(&meta_key, &self.folder_aad(&id), name)?;

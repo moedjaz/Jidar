@@ -14,6 +14,8 @@
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <array>
+#include <atomic>
+#include <bcrypt.h>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -33,13 +35,60 @@ namespace WSCrypto = winrt::Windows::Security::Cryptography;
 
 constexpr UINT kTrayMessage = WM_APP + 42;
 constexpr UINT kCompleteMessage = WM_APP + 41;
-constexpr wchar_t kCredentialName[] = L"Jidar Vault";
 constexpr wchar_t kHelloFile[] = L"winhello.dat";
+constexpr size_t kMaxVaultPathLength = 1024;
+constexpr size_t kMaxImageInputBytes = 64 * 1024 * 1024;
+constexpr UINT kMaxImageDimension = 8192;
+constexpr int kMaxConcurrentWorkers = 4;
 
 std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> g_channel;
-HWND g_window = nullptr;
+std::atomic<HWND> g_window{nullptr};
 bool g_tray_added = false;
 bool g_tray_enabled = false;
+std::atomic<int> g_workers{0};
+
+/// Windows Hello credentials are created per vault so two vaults never share one.
+std::wstring HelloCredentialName(const std::string& vault_path) {
+  uint64_t hash = 1469598103934665603ULL;
+  for (unsigned char c : vault_path) {
+    hash ^= c;
+    hash *= 1099511628211ULL;
+  }
+  wchar_t suffix[24] = {};
+  swprintf_s(suffix, L"%016llx", static_cast<unsigned long long>(hash));
+  return std::wstring(L"Jidar Vault ") + suffix;
+}
+
+/// Rejects empty, relative, traversing or absurdly long vault paths from Dart.
+bool ValidVaultPath(const std::string& vault_path) {
+  if (vault_path.empty() || vault_path.size() > kMaxVaultPathLength) return false;
+  for (unsigned char c : vault_path) {
+    if (c < 0x20) return false;
+  }
+  if (vault_path.find("..") != std::string::npos) return false;
+  bool absolute = (vault_path.size() >= 2 && vault_path[1] == ':') ||
+                  (vault_path.size() >= 2 && vault_path[0] == '\\\\' && vault_path[1] == '\\\\') ||
+                  vault_path[0] == '/' || vault_path[0] == '\\';
+  return absolute;
+}
+
+bool GetBytes(const flutter::EncodableMap& args, const char* key,
+              std::vector<uint8_t>* out) {
+  auto it = args.find(flutter::EncodableValue(std::string(key)));
+  if (it == args.end()) return false;
+  if (auto* value = std::get_if<std::vector<uint8_t>>(&it->second)) {
+    *out = *value;
+    return true;
+  }
+  return false;
+}
+
+void Zeroize(std::vector<uint8_t>* bytes) {
+  if (!bytes->empty()) {
+    SecureZeroMemory(bytes->data(), bytes->size());
+    bytes->clear();
+  }
+}
 
 struct Completion {
   std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result;
@@ -76,6 +125,7 @@ bool GetBool(const flutter::EncodableMap& args, const char* key) {
 /// vector when the codec is not available on this machine.
 std::vector<uint8_t> DecodeImageToPng(const std::vector<uint8_t>& input) {
   std::vector<uint8_t> out;
+  if (input.empty() || input.size() > kMaxImageInputBytes) return out;
   try {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
   } catch (...) {
@@ -100,6 +150,16 @@ std::vector<uint8_t> DecodeImageToPng(const std::vector<uint8_t>& input) {
     IWICBitmapFrameDecode* frame = nullptr;
     hr = decoder->GetFrame(0, &frame);
     if (SUCCEEDED(hr) && frame) {
+      UINT source_width = 0, source_height = 0;
+      frame->GetSize(&source_width, &source_height);
+      if (source_width == 0 || source_height == 0 ||
+          source_width > kMaxImageDimension || source_height > kMaxImageDimension) {
+        frame->Release();
+        decoder->Release();
+        input_stream->Release();
+        factory->Release();
+        return out;
+      }
       IWICFormatConverter* converter = nullptr;
       hr = factory->CreateFormatConverter(&converter);
       if (SUCCEEDED(hr) && converter) {
@@ -160,10 +220,10 @@ std::vector<uint8_t> DecodeImageToPng(const std::vector<uint8_t>& input) {
   return out;
 }
 
-bool DpapiProtect(const std::string& data, const std::string& entropy,
+bool DpapiProtect(const std::vector<uint8_t>& data, const std::string& entropy,
                   std::vector<uint8_t>* out) {
   DATA_BLOB input{static_cast<DWORD>(data.size()),
-                  reinterpret_cast<BYTE*>(const_cast<char*>(data.data()))};
+                  reinterpret_cast<BYTE*>(const_cast<uint8_t*>(data.data()))};
   DATA_BLOB extra{static_cast<DWORD>(entropy.size()),
                   reinterpret_cast<BYTE*>(const_cast<char*>(entropy.data()))};
   DATA_BLOB output{};
@@ -177,7 +237,7 @@ bool DpapiProtect(const std::string& data, const std::string& entropy,
 }
 
 bool DpapiUnprotect(const std::vector<uint8_t>& data, const std::string& entropy,
-                    std::string* out) {
+                    std::vector<uint8_t>* out) {
   DATA_BLOB input{static_cast<DWORD>(data.size()),
                   reinterpret_cast<BYTE*>(const_cast<uint8_t*>(data.data()))};
   DATA_BLOB extra{static_cast<DWORD>(entropy.size()),
@@ -187,7 +247,8 @@ bool DpapiUnprotect(const std::vector<uint8_t>& data, const std::string& entropy
                           CRYPTPROTECT_UI_FORBIDDEN, &output)) {
     return false;
   }
-  out->assign(reinterpret_cast<char*>(output.pbData), output.cbData);
+  out->assign(output.pbData, output.pbData + output.cbData);
+  SecureZeroMemory(output.pbData, output.cbData);
   LocalFree(output.pbData);
   return true;
 }
@@ -219,9 +280,15 @@ bool ReadBytes(const std::wstring& path, std::vector<uint8_t>* bytes) {
 void PostCompletion(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
     std::unique_ptr<flutter::EncodableValue> value, const std::string& error) {
-  if (!g_window) return;
+  HWND window = g_window.load();
+  if (!window) {
+    result.reset();
+    return;
+  }
   auto* completion = new Completion{std::move(result), std::move(value), error};
-  PostMessage(g_window, kCompleteMessage, 0, reinterpret_cast<LPARAM>(completion));
+  if (!PostMessage(window, kCompleteMessage, 0, reinterpret_cast<LPARAM>(completion))) {
+    delete completion;
+  }
 }
 
 void SendEvent(const char* event) {
@@ -229,6 +296,32 @@ void SendEvent(const char* event) {
   g_channel->InvokeMethod(
       "nativeEvent",
       std::make_unique<flutter::EncodableValue>(std::string(event)));
+}
+
+/// Reserves a worker slot so a burst of calls cannot spawn unbounded threads.
+bool TryEnterWorker() {
+  int current = g_workers.load();
+  while (current < kMaxConcurrentWorkers) {
+    if (g_workers.compare_exchange_weak(current, current + 1)) return true;
+  }
+  return false;
+}
+
+/// Each native worker holds one slot for its lifetime.
+struct WorkerSlot {
+  bool ok;
+  WorkerSlot() : ok(TryEnterWorker()) {}
+  ~WorkerSlot() {
+    if (ok) g_workers.fetch_sub(1);
+  }
+};
+
+/// Returns false (after answering the call) when Jidar is already busy.
+bool AdmitWorker(std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>* result,
+                 WorkerSlot* slot) {
+  if (slot->ok) return true;
+  (*result)->Error("busy", "Jidar is busy, try again");
+  return false;
 }
 
 void AddTrayIcon(HWND window) {
@@ -282,6 +375,8 @@ bool HelloAvailableBlocking() {
 
 void HelloAvailableWorker(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  WorkerSlot slot;
+  if (!AdmitWorker(&result, &slot)) return;
   bool available = false;
   try {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
@@ -295,32 +390,45 @@ void HelloAvailableWorker(
 
 void HelloEnrollWorker(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
-    std::string vault_path, std::string secret_hex, std::string entropy) {
+    std::string vault_path, std::vector<uint8_t> secret, std::string entropy) {
+  WorkerSlot slot;
+  if (!AdmitWorker(&result, &slot)) {
+    Zeroize(&secret);
+    return;
+  }
+  const std::wstring credential = HelloCredentialName(vault_path);
   try {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     auto created = WSC::KeyCredentialManager::RequestCreateAsync(
-                       kCredentialName, WSC::KeyCredentialCreationOption::ReplaceExisting)
+                       credential, WSC::KeyCredentialCreationOption::ReplaceExisting)
                        .get();
     if (created.Status() != WSC::KeyCredentialStatus::Success) {
+      Zeroize(&secret);
       PostCompletion(std::move(result),
                      std::make_unique<flutter::EncodableValue>(false),
                      "Windows Hello is not set up on this account");
       return;
     }
     std::vector<uint8_t> blob;
-    if (!DpapiProtect(secret_hex, entropy, &blob) ||
+    if (secret.empty() || !DpapiProtect(secret, entropy, &blob) ||
         !WriteBytes(HelloPath(vault_path), blob)) {
+      // Do not leave a credential behind when the secret could not be stored.
+      WSC::KeyCredentialManager::DeleteAsync(credential).get();
+      Zeroize(&secret);
       PostCompletion(std::move(result),
                      std::make_unique<flutter::EncodableValue>(false),
                      "Could not store the Windows Hello key");
       return;
     }
+    Zeroize(&secret);
     PostCompletion(std::move(result),
                    std::make_unique<flutter::EncodableValue>(true), "");
   } catch (const std::exception& e) {
+    Zeroize(&secret);
     PostCompletion(std::move(result),
                    std::make_unique<flutter::EncodableValue>(false), e.what());
   } catch (...) {
+    Zeroize(&secret);
     PostCompletion(std::move(result),
                    std::make_unique<flutter::EncodableValue>(false),
                    "Windows Hello failed");
@@ -330,40 +438,50 @@ void HelloEnrollWorker(
 void HelloUnlockWorker(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
     std::string vault_path, std::string entropy) {
+  WorkerSlot slot;
+  if (!AdmitWorker(&result, &slot)) return;
+  const std::wstring credential = HelloCredentialName(vault_path);
   try {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
-    std::vector<uint8_t> blob;
-    if (!ReadBytes(HelloPath(vault_path), &blob)) {
-      PostCompletion(std::move(result), nullptr,
-                     "Windows Hello is not enrolled for this vault");
-      return;
-    }
-    std::string secret;
-    if (!DpapiUnprotect(blob, entropy, &secret)) {
-      PostCompletion(std::move(result), nullptr,
-                     "The stored Windows Hello key cannot be read for this user");
-      return;
-    }
+    // Prove user presence first; the DPAPI secret is only unwrapped afterwards.
     std::array<uint8_t, 32> challenge{};
-    for (size_t i = 0; i < challenge.size(); i++) {
-      challenge[i] = static_cast<uint8_t>(rand() & 0xFF);
+    if (BCryptGenRandom(nullptr, challenge.data(),
+                        static_cast<ULONG>(challenge.size()),
+                        BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+      PostCompletion(std::move(result), nullptr,
+                     "Could not create a Windows Hello challenge");
+      return;
     }
     auto buffer = WSCrypto::CryptographicBuffer::CreateFromByteArray(
         winrt::array_view<const uint8_t>(challenge.data(), challenge.data() + challenge.size()));
-    auto opened = WSC::KeyCredentialManager::OpenAsync(kCredentialName).get();
+    auto opened = WSC::KeyCredentialManager::OpenAsync(credential).get();
     if (opened.Status() != WSC::KeyCredentialStatus::Success) {
       PostCompletion(std::move(result), nullptr,
                      "The Windows Hello credential is not available");
       return;
     }
     auto signed_result = opened.Credential().RequestSignAsync(buffer).get();
-    if (signed_result.Status() != WSC::KeyCredentialStatus::Success) {
+    if (signed_result.Status() != WSC::KeyCredentialStatus::Success ||
+        !signed_result.Result() || signed_result.Result().Length() == 0) {
       PostCompletion(std::move(result), nullptr,
                      "Windows Hello verification was cancelled or failed");
       return;
     }
+    std::vector<uint8_t> blob;
+    if (!ReadBytes(HelloPath(vault_path), &blob)) {
+      PostCompletion(std::move(result), nullptr,
+                     "Windows Hello is not enrolled for this vault");
+      return;
+    }
+    std::vector<uint8_t> secret;
+    if (!DpapiUnprotect(blob, entropy, &secret) || secret.size() != 32) {
+      PostCompletion(std::move(result), nullptr,
+                     "The stored Windows Hello key cannot be read for this user");
+      return;
+    }
     PostCompletion(std::move(result),
                    std::make_unique<flutter::EncodableValue>(secret), "");
+    Zeroize(&secret);
   } catch (const std::exception& e) {
     PostCompletion(std::move(result), nullptr, e.what());
   } catch (...) {
@@ -375,6 +493,8 @@ void DecodeImageWorker(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
     std::vector<uint8_t> bytes) {
   std::vector<uint8_t> png;
+  WorkerSlot slot;
+  if (!AdmitWorker(&result, &slot)) return;
   try {
     png = DecodeImageToPng(bytes);
   } catch (...) {
@@ -395,6 +515,9 @@ namespace platform_bridge {
 
 void Register(flutter::FlutterEngine* engine, HWND window) {
   g_window = window;
+  // Screen-capture protection is on from window creation, before any recovery
+  // phrase or vault content can be shown. The user can turn it off in Settings.
+  SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE);
   g_channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       engine->messenger(), "jidar/platform",
       &flutter::StandardMethodCodec::GetInstance());
@@ -411,15 +534,24 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
           if (method == "helloAvailable") {
             std::thread(HelloAvailableWorker, std::move(result)).detach();
           } else if (method == "helloHasKey") {
-            std::wstring path = HelloPath(GetString(map, "vaultPath"));
+            const std::string vault_path = GetString(map, "vaultPath");
+            if (!ValidVaultPath(vault_path)) {
+              result->Success(flutter::EncodableValue(false));
+              return;
+            }
+            std::wstring path = HelloPath(vault_path);
             DWORD attrs = GetFileAttributesW(path.c_str());
             result->Success(flutter::EncodableValue(
                 attrs != INVALID_FILE_ATTRIBUTES &&
                 (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0));
           } else if (method == "helloEnroll") {
             std::string vault_path = GetString(map, "vaultPath");
-            std::string secret = GetString(map, "secretHex");
+            std::vector<uint8_t> secret;
             std::string entropy = GetString(map, "entropy");
+            if (!ValidVaultPath(vault_path) || !GetBytes(map, "secret", &secret)) {
+              result->Error("invalid_arguments", "Invalid Windows Hello enrolment request");
+              return;
+            }
             std::thread(HelloEnrollWorker, std::move(result),
                         std::move(vault_path), std::move(secret),
                         std::move(entropy))
@@ -427,27 +559,37 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
           } else if (method == "helloUnlock") {
             std::string vault_path = GetString(map, "vaultPath");
             std::string entropy = GetString(map, "entropy");
+            if (!ValidVaultPath(vault_path)) {
+              result->Error("invalid_arguments", "Invalid vault path");
+              return;
+            }
             std::thread(HelloUnlockWorker, std::move(result),
                         std::move(vault_path), std::move(entropy))
                 .detach();
           } else if (method == "helloRemove") {
-            std::wstring path = HelloPath(GetString(map, "vaultPath"));
-            DeleteFileW(path.c_str());
+            const std::string vault_path = GetString(map, "vaultPath");
+            if (ValidVaultPath(vault_path)) {
+              std::wstring path = HelloPath(vault_path);
+              DeleteFileW(path.c_str());
+              const std::wstring credential = HelloCredentialName(vault_path);
+              std::thread([credential]() {
+                try {
+                  winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                  WSC::KeyCredentialManager::DeleteAsync(credential).get();
+                } catch (...) {
+                }
+              }).detach();
+            }
             result->Success();
           } else if (method == "decodeImageToPng") {
             std::vector<uint8_t> bytes;
-            auto it = map.find(flutter::EncodableValue(std::string("bytes")));
-            if (it != map.end()) {
-              if (auto* raw = std::get_if<std::vector<uint8_t>>(&it->second)) {
-                bytes = *raw;
-              }
-            }
+            GetBytes(map, "bytes", &bytes);
             std::thread(DecodeImageWorker, std::move(result), std::move(bytes))
                 .detach();
           } else if (method == "setCaptureProtection") {
             bool enabled = GetBool(map, "enabled");
             BOOL ok = SetWindowDisplayAffinity(
-                g_window, enabled ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+                g_window.load(), enabled ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
             result->Success(flutter::EncodableValue(ok != FALSE));
           } else if (method == "showToast") {
             ShowBalloon(GetString(map, "title"), GetString(map, "body"));
@@ -455,7 +597,7 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
           } else if (method == "setTrayEnabled") {
             g_tray_enabled = GetBool(map, "enabled");
             if (g_tray_enabled) {
-              AddTrayIcon(g_window);
+              AddTrayIcon(g_window.load());
             } else {
               RemoveTrayIcon();
             }
@@ -515,6 +657,8 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
     case WM_CLOSE: {
       if (g_tray_enabled) {
         ShowWindow(window, SW_HIDE);
+        // Hiding to the tray locks the vault rather than leaving it open.
+        SendEvent("trayHidden");
         *result = 0;
         return true;
       }
