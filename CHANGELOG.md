@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to Jidar are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] — 2026-12-27
+
+First packaged release. Windows and Android only; macOS and iOS are on hold.
+
+### Added
+
+- Encrypted vault core in Rust: one vault per folder, master key wrapped by an
+  Argon2id-derived key, SQLCipher database, per-file encrypted blobs.
+- 24-word recovery phrase created at onboarding, shown once, verifiable and
+  replaceable from Settings (requires the current passphrase).
+- Collections, folders, files, notes (Markdown), documents, secrets, links,
+  favourites, recently deleted, smart folders, tags, global search and recent
+  items.
+- Link vault with opt-in metadata fetching through a single hardened fetcher:
+  public http(s) addresses only, private/loopback/link-local targets rejected,
+  redirects re-validated per hop, 20 s deadline.
+- Encrypted backup and restore (streaming format v2) with verification,
+  per-field MAC, staging and size/entry caps.
+- File previews: images, PDF (pdfium), text, and HEIC via the Windows Imaging
+  Component.
+- Windows desktop app: tray icon, drag and drop import, native file dialogs,
+  capture protection, clipboard auto-clear, auto-lock, Windows Hello presence
+  gate with a per-user DPAPI-protected secret.
+- Android app: storage access framework import/export, biometric unlock with
+  the secret held in the Keystore, shared-link confirmation, secret notification
+  visibility, backups disabled for app data.
+- Windows installer (`Jidar-Setup-0.1.0.exe`, per-user NSIS, Start Menu
+  shortcut, uninstaller) and signed Android release builds
+  (`app-release.apk`, `app-release.aab`).
+
+### Security
+
+- Unlock throttling: five free attempts, then 5/10/20/30 s cool-downs, per
+  vault, with a separate counter for biometric attempts.
+- KDF policy enforced on create and change (Argon2id, ≥ 19 MiB, t ≥ 2), with a
+  calibration spot check.
+- Header rollback protection: the header epoch and keyed digest are anchored
+  inside the encrypted database; a missing or foreign `vault.db` fails closed.
+- Passphrase change and recovery-phrase replacement verify the current secret.
+- `PRAGMA cipher_memory_security = ON`, constant-time comparisons, zeroized key
+  material, redacted secret types and atomic writes.
+- All MOED-7 adversarial review findings fixed and covered by regression tests.
+
+### Known limits
+
+- Windows Hello is a user-presence gate plus a per-user DPAPI file; it is not
+  hardware-bound and the WinRT signature cannot be verified.
+- The biometric secret crosses the Flutter-Rust bridge as zeroizable bytes.
+- Backups made by pre-release builds (format 1) are refused with a plain
+  message.
+- Whole-snapshot rollback of the vault folder is not detected (documented
+  pre-sync limitation).
+- Installers and builds are unsigned: Windows SmartScreen and Android will warn
+  until the owner adds signing certificates beyond the Android release keystore.
+- Android runtime behaviour has not been validated on a device yet.

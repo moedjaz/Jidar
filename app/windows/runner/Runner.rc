@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.jidar" "\0"
-            VALUE "FileDescription", "jidar" "\0"
+            VALUE "CompanyName", "Jidar" "\0"
+            VALUE "FileDescription", "Jidar - offline-first personal security vault" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "jidar" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.jidar. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Abdullah Ejaz. All rights reserved." "\0"
             VALUE "OriginalFilename", "jidar.exe" "\0"
-            VALUE "ProductName", "jidar" "\0"
+            VALUE "ProductName", "Jidar" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
