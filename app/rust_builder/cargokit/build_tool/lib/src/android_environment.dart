@@ -100,10 +100,15 @@ class AndroidEnvironment {
         math.max(target.androidMinSdkVersion!, this.minSdkVersion);
 
     final exe = Platform.isWindows ? '.exe' : '';
+    // Build scripts that feed these paths to a shell (openssl-src's Configure
+    // and make, for example) break on Windows backslashes, so hand them
+    // forward slashes.
+    String shellPath(String p) =>
+        Platform.isWindows ? p.replaceAll(r'\', '/') : p;
 
     final arKey = 'AR_${target.rust}';
     final arValue = ['${target.rust}-ar', 'llvm-ar', 'llvm-ar.exe']
-        .map((e) => path.join(toolchainPath, e))
+        .map((e) => shellPath(path.join(toolchainPath, e)))
         .firstWhereOrNull((element) => File(element).existsSync());
     if (arValue == null) {
       throw Exception('Failed to find ar for $target in $toolchainPath');
@@ -112,12 +117,12 @@ class AndroidEnvironment {
     final targetArg = '--target=${target.rust}$minSdkVersion';
 
     final ccKey = 'CC_${target.rust}';
-    final ccValue = path.join(toolchainPath, 'clang$exe');
+    final ccValue = shellPath(path.join(toolchainPath, 'clang$exe'));
     final cfFlagsKey = 'CFLAGS_${target.rust}';
     final cFlagsValue = targetArg;
 
     final cxxKey = 'CXX_${target.rust}';
-    final cxxValue = path.join(toolchainPath, 'clang++$exe');
+    final cxxValue = shellPath(path.join(toolchainPath, 'clang++$exe'));
     final cxxFlagsKey = 'CXXFLAGS_${target.rust}';
     final cxxFlagsValue = targetArg;
 
@@ -125,7 +130,7 @@ class AndroidEnvironment {
         'cargo_target_${target.rust.replaceAll('-', '_')}_linker'.toUpperCase();
 
     final ranlibKey = 'RANLIB_${target.rust}';
-    final ranlibValue = path.join(toolchainPath, 'llvm-ranlib$exe');
+    final ranlibValue = shellPath(path.join(toolchainPath, 'llvm-ranlib$exe'));
 
     final ndkVersionParsed = Version.parse(ndkVersion);
     final rustFlagsKey = 'CARGO_ENCODED_RUSTFLAGS';
