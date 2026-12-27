@@ -1,0 +1,114 @@
+# Jidar QA — what is automated and what needs a human
+
+This document separates what the test suites prove from what a person has to look at.
+Anything listed under "Manual checks" has no automated coverage and must be signed off by
+hand on a real Windows or Android device before a release is tagged.
+
+## Automated checks
+
+Run from the repository root unless noted.
+
+### Rust core (`core/`)
+
+```sh
+cd core && cargo test --workspace
+```
+
+Covers, with no UI involved:
+
+- Vault lifecycle: create, unlock, lock, wrong passphrase, passphrase change, recovery
+  phrase create/normalise/verify/rotate, reset with recovery phrase.
+- Encryption and header: header epoch and digest anchored in `vault_meta`, pending →
+  promote, anchorless database rejected outside epoch 1, missing or foreign `vault.db`
+  failing closed, KDF parameter validation and calibration.
+- Unlock throttling: free attempts, the 5/10/20/30 s ladder, per-vault isolation and a
+  separate namespace for biometric attempts.
+- Items: files, folders, notes, note tags, documents, secrets (collection + reveal),
+  links (dedupe, kind detection), expiring items, favourites, recently deleted, smart
+  folders, global search, recent items, usage accounting.
+- Backup and restore: streaming format v2, MAC over every header field, staged restore,
+  wrong passphrase, truncated and tampered files, pre-release `JIDBKP01` magic rejected
+  with a plain message, size and entry caps.
+- Link fetcher: SSRF allowlist for IPv4 and IPv6, redirect re-validation, deadline,
+  thumbnail sniffing, local/private URLs blocked at save time.
+- Collections and blobs: delete removes blobs and full-text index entries, same-collection
+  checks, safe file names.
+
+Test files: `core/crates/jidar_core/tests/{vault_flow,hardening,security}.rs` plus the
+crate unit tests.
+
+### Flutter app (`app/`)
+
+```sh
+cd app && flutter analyze && flutter test
+```
+
+- `flutter analyze` must report no issues.
+- `test/widget_test.dart` drives the real widget tree against the in-memory fake backend:
+  onboarding, unlock error handling, collections, tags, secrets masking and reveal,
+  documents, links, global search and smart folders, Markdown notes, inactivity lock and
+  native lock events, clipboard auto-clear, Windows Hello, security settings persistence,
+  picker vs. background locking, narrow/mobile navigation, and the activity banner, empty
+  states, About/version and shortcut sheet added for 0.1.0.
+
+### Windows end-to-end (`app/`)
+
+```sh
+cd app && flutter build windows --debug
+flutter test integration_test/vault_e2e_test.dart -d windows
+```
+
+The integration test runs the real Rust core through the Flutter-Rust bridge on Windows:
+onboarding, unlock, collections, file import/export round-trip, note tags, links, link
+fetch opt-out, Windows Hello availability, capture protection, Markdown preview, smart
+folders, recent items, encrypted backup, verification and restore.
+
+### Android build
+
+```sh
+cd app && flutter build apk --debug
+```
+
+This proves the Android project compiles and packages. It does not prove runtime
+behaviour — see below.
+
+## Manual checks
+
+These have no automated coverage. Each must be walked through by a person on a real
+device before release.
+
+### Windows
+
+| Area | What to check | Last verified |
+| --- | --- | --- |
+| File import dialog | "Import files" opens the native Windows picker, picked files land in the selected collection | not automated — needs manual pass |
+| Save / export dialog | Exporting a file opens the native save dialog with the original file name suggested | not automated — needs manual pass |
+| Drag and drop | Dragging files from Explorer onto the Files view imports them and shows the drop banner; cancelling aborts cleanly | not automated — needs manual pass |
+| Backup / restore dialogs | Save dialog for backup, open dialog for verify, directory picker for restore | not automated — needs manual pass |
+| Windows Hello | Prompt appears before the DPAPI-protected vault secret is used; cancelling fails closed | not automated — needs manual pass |
+| Tray icon | Hide to tray and reopen from the tray; hiding locks the vault | not automated — needs manual pass |
+| Capture protection | Screenshots of the app window are blocked | not automated — needs manual pass |
+| Keyboard shortcuts | Ctrl+K opens quick open, Ctrl+L locks the vault, Enter/Esc in quick open | covered by widget-level keys only |
+| Dark mode | Every screen and the empty states stay readable, chips use a contrasting foreground | visual check |
+
+### Android
+
+| Area | What to check | Last verified |
+| --- | --- | --- |
+| Onboarding and unlock | Create a vault, unlock, rotate the recovery phrase | not verified — Android validation pass pending |
+| Storage Access Framework | Import and export through the system picker | not verified — pending |
+| Biometric unlock | Prompt appears, secret is used, wrong match fails closed | not verified — pending |
+| Background / screen off | Home, app switch and screen off lock the vault; the SAF picker does not | not verified — pending |
+| Shared links | Sharing a link into Jidar asks for confirmation before saving | not verified — pending |
+| Notifications | Titles are hidden unless the user opts in; notification visibility is secret | not verified — pending |
+| Backup rules | `allowBackup=false`, data extraction and backup rules exclude the vault | not verified — pending |
+| Release signing | Release build signs with the keystore from `android/key.properties` | not verified — pending |
+
+## Ground rules
+
+- Do not mark a release ready on automated checks alone while any manual check above is
+  still unperformed.
+- When a manual check fails, file the exact step and the observed result; a passing suite
+  does not cancel a failing manual pass.
+- The fake backend used in widget tests never touches disk or the Rust core, so widget
+  tests cannot prove encryption, KDF, backup or network behaviour.

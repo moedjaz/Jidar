@@ -124,11 +124,12 @@ The result: a consistent, trustworthy core with a beautiful interface on top.
 
 Jidar is in active development.
 
-- ✅ **Phase 1 — Architecture:** approved.
-- 🛠️ **Phase 2 — Core vault:** in progress.
-- 📦 **Releases:** none yet.
+- ✅ **Phases 1–4:** architecture, encrypted Rust core, Flutter shell and desktop/mobile wiring.
+- ✅ **Phase 5 hardening:** all MOED-7 security findings fixed.
+- 🛠️ **0.1.0 release:** UX polish and Windows + Android packaging in progress (macOS and iOS are on hold).
 
-Watch this space. 👀
+See [docs/qa.md](docs/qa.md) for what the automated suites cover and which checks still need a
+manual pass on a real device.
 
 ---
 

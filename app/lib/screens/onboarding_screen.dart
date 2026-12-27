@@ -138,6 +138,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     Text('Welcome to Jidar', style: theme.textTheme.headlineSmall),
                   ],
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  'Files, documents, secrets, notes and links, encrypted on this device with keys '
+                  'that never leave it.',
+                  style: theme.textTheme.bodyMedium,
+                ),
                 const SizedBox(height: 24),
                 if (_step == 0) ..._passphraseStep(theme),
                 if (_step == 1) ..._phraseStep(theme),
@@ -157,8 +163,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   List<Widget> _passphraseStep(ThemeData theme) {
     final hint = _strengthHint();
     return [
-      Text('Choose a master passphrase. It never leaves your device and is not stored anywhere.',
-          style: theme.textTheme.bodyMedium),
+      Text(
+        'Choose a master passphrase. It is never stored or sent anywhere, so there is no way to '
+        'reset it — your 24-word recovery phrase is the only way back in.',
+        style: theme.textTheme.bodyMedium,
+      ),
       const SizedBox(height: 20),
       TextField(
         key: const Key('passphrase-field'),
