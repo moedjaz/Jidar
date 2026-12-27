@@ -28,3 +28,4 @@ app/windows/runner/Release/
 .env
 .DS_Store
 Thumbs.db
+app/android/build/

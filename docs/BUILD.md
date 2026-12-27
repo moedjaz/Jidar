@@ -99,6 +99,36 @@ certificate and is not configured.
 
 The release build is signed with a keystore that lives outside the repository.
 
+### Windows host prerequisites
+
+The Rust core links vendored OpenSSL (through SQLCipher). Cross-compiling that
+for Android from Windows needs three things on top of the NDK:
+
+1. `make` on `PATH` (Strawberry Perl ships `gmake.exe`; copy it to `make.exe`).
+2. A Perl that produces Unix paths **and** has `Locale::Maketext::Simple`,
+   `ExtUtils::MakeMaker` and the `Pod::*` modules. Git for Windows' `perl`
+   satisfies the path requirement; add the modules to `PERL5LIB`, for example:
+
+   ```sh
+   export PERL5LIB="/c/Users/<you>/.capy/work/perl5:/c/Users/<you>/.capy/work/ExtUtils-MakeMaker-7.70/lib"
+   ```
+
+   Strawberry Perl fails OpenSSL's "Unix like paths" check, so keep it out of
+   `PATH` when building for Android.
+3. The vendored cargokit already converts NDK toolchain paths to forward
+   slashes (`app/rust_builder/cargokit/build_tool/lib/src/android_environment.dart`);
+   OpenSSL's `sh`-driven Makefile cannot use Windows backslashes.
+
+Linux and macOS hosts need none of this — only the NDK and a working Perl.
+
+### Guard against silent native build failures
+
+cargokit logs a failed cargo build without failing Gradle, which once produced
+an APK without `libjidar_core.so`. `app/android/app/build.gradle.kts` now runs
+`verifyJidarCoreDebug` / `verifyJidarCoreRelease` after packaging and fails the
+build when a packaged APK is missing `libjidar_core.so` for any ABI that ships
+`libflutter.so`.
+
 1. Create the keystore once (JDK `keytool`):
 
    ```sh
