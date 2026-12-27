@@ -168,6 +168,10 @@ impl Session {
 
     /// Marks an item as a favourite.
     pub fn add_favourite(&self, collection_id: &str, item_type: &str, item_id: &str) -> Result<()> {
+        let owner = self.item_collection(item_type, item_id)?;
+        if owner != collection_id {
+            return Err(JidarError::Storage("item belongs to another collection".into()));
+        }
         self.conn()?
             .execute(
                 "INSERT OR REPLACE INTO favourites (item_type, item_id, collection_id, created_at) VALUES (?1, ?2, ?3, ?4)",

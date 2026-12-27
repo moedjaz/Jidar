@@ -701,7 +701,7 @@ fn biometric_wrap_enroll_unlock_and_disable() {
     let mut session = vault.unlock("correct horse battery staple").unwrap();
     assert!(!vault.has_biometric().unwrap());
     let secret = session.enroll_biometric().unwrap();
-    assert_eq!(secret.len(), 64);
+    assert_eq!(secret.len(), 32);
     assert!(vault.has_biometric().unwrap());
     drop(session);
 
@@ -710,7 +710,7 @@ fn biometric_wrap_enroll_unlock_and_disable() {
     drop(bio_session);
 
     assert!(matches!(
-        vault.unlock_with_biometric(&"0".repeat(64)),
+        vault.unlock_with_biometric(&[0u8; 32]),
         Err(JidarError::InvalidCredentials)
     ));
 
@@ -722,7 +722,9 @@ fn biometric_wrap_enroll_unlock_and_disable() {
     drop(reopened);
     drop(vault.unlock_with_biometric(&secret).unwrap());
 
-    vault.disable_biometric().unwrap();
+    let mut s = vault.unlock("new passphrase").unwrap();
+    s.disable_biometric().unwrap();
+    drop(s);
     assert!(!vault.has_biometric().unwrap());
     assert!(vault.unlock_with_biometric(&secret).is_err());
     assert!(vault.unlock("new passphrase").is_ok());

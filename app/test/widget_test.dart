@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jidar/fake_backend.dart';
 import 'package:jidar/main.dart';
+import 'package:jidar/platform/android_bridge.dart';
 import 'package:jidar/platform/platform_bridge.dart';
 import 'package:jidar/state/vault_controller.dart';
 import 'package:material_ui/material_ui.dart';
@@ -532,14 +533,24 @@ void main() {
     await tester.tap(find.byKey(const Key('section-settings')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('hello-tile')), findsOneWidget);
     Future<void> reveal(Key key) async {
       for (var i = 0; i < 10 && find.byKey(key).evaluate().isEmpty; i++) {
         await tester.drag(find.byType(ListView).last, const Offset(0, -300));
         await tester.pumpAndSettle();
       }
       expect(find.byKey(key), findsOneWidget);
+      await tester.ensureVisible(find.byKey(key));
+      await tester.pumpAndSettle();
     }
+
+    await reveal(const Key('hello-tile'));
+
+    await reveal(const Key('clipboard-clear-seconds'));
+    await tester.tap(find.byKey(const Key('clipboard-clear-seconds')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('60 s').last);
+    await tester.pumpAndSettle();
+    expect(find.text('60 s'), findsWidgets);
 
     await reveal(const Key('capture-protection-tile'));
     await tester.tap(find.byKey(const Key('capture-protection-tile')));
@@ -552,13 +563,38 @@ void main() {
     await reveal(const Key('tray-tile'));
     await tester.tap(find.byKey(const Key('tray-tile')));
     await tester.pumpAndSettle();
+  });
 
-    await reveal(const Key('clipboard-clear-seconds'));
-    await tester.tap(find.byKey(const Key('clipboard-clear-seconds')));
+  testWidgets('system picker pause keeps the vault unlocked, real backgrounding locks', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    addTearDown(controller.dispose);
+    await controller.init();
+    expect(await controller.unlock('correct-secret'), isTrue);
+    expect(controller.unlocked, isTrue);
+
+    // The SAF file picker pauses the activity: not a backgrounding.
+    controller.beginNativePicker();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(controller.unlocked, isTrue);
+    controller.endNativePicker();
+
+    // A real pause with no picker open locks immediately.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('60 s').last);
+    expect(controller.unlocked, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    // Even with the picker open, leaving for another task (Home / app switch)
+    // locks through the native user-left event.
+    expect(await controller.unlock('correct-secret'), isTrue);
+    controller.beginNativePicker();
+    AndroidBridge.onEvent?.call('userLeft');
     await tester.pumpAndSettle();
-    expect(find.text('60 s'), findsWidgets);
+    expect(controller.unlocked, isFalse);
+    controller.endNativePicker();
   });
 
   testWidgets('narrow layout uses bottom navigation and the more sheet', (tester) async {
@@ -591,6 +627,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('mobile-section-settings')));
     await tester.pumpAndSettle();
+    for (var i = 0; i < 10 && find.byKey(const Key('hello-tile')).evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
     expect(find.byKey(const Key('hello-tile')), findsOneWidget);
 
     await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Links')));

@@ -51,7 +51,7 @@ impl BlobStore {
         };
         let dir = self.blob_dir(id);
         fs::create_dir_all(&dir)
-            .map_err(|e| JidarError::Storage(format!("cannot create blob directory: {e}")))?;
+            .map_err(|e| crate::error::io_error("cannot create blob directory", &dir, &e))?;
 
         for index in 0..chunk_count {
             let start = index as usize * CHUNK_SIZE;
@@ -65,8 +65,7 @@ impl BlobStore {
             let aad = chunk_aad(id, index, chunk_count, final_chunk);
             let ct = aead_encrypt(key, &aad, chunk)?;
             let path = self.chunk_path(id, index);
-            fs::write(&path, &ct)
-                .map_err(|e| JidarError::Storage(format!("cannot write chunk: {e}")))?;
+            crate::fsutil::write_atomic(&path, &ct, "cannot write chunk")?;
         }
 
         Ok(BlobMeta {
@@ -122,7 +121,10 @@ impl BlobStore {
         if offset >= meta.plaintext_len || len == 0 {
             return Ok(Zeroizing::new(Vec::new()));
         }
-        let end = (offset + len).min(meta.plaintext_len);
+        if meta.chunk_size == 0 {
+            return Err(JidarError::Integrity);
+        }
+        let end = offset.saturating_add(len).min(meta.plaintext_len);
         let chunk_size = meta.chunk_size as u64;
         let first = offset / chunk_size;
         let last = (end - 1) / chunk_size;

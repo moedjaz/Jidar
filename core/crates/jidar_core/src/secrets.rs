@@ -20,7 +20,7 @@ pub const SECRET_KINDS: &[&str] = &[
 ];
 
 /// A secret entry. `value` is empty in list results and only filled by `reveal_secret`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Secret {
     pub id: String,
     pub collection_id: String,
@@ -35,6 +35,20 @@ pub struct Secret {
     pub deleted_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secret")
+            .field("id", &self.id)
+            .field("collection_id", &self.collection_id)
+            .field("kind", &self.kind)
+            .field("title", &self.title)
+            .field("value", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 fn validate_kind(kind: &str) -> Result<()> {

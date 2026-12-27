@@ -18,6 +18,17 @@ pub const TAG_LEN: usize = 16;
 pub const SALT_LEN: usize = 16;
 pub const KDF_PARAMS_VERSION: u32 = 1;
 
+/// Argon2id policy bounds. Passphrases shorter than the floor or parameters
+/// outside these ranges are refused instead of silently weakening a vault or
+/// letting a crafted header trigger a memory/CPU denial of service.
+pub const MIN_KDF_M_COST: u32 = 19 * 1024;
+pub const MIN_KDF_T_COST: u32 = 2;
+pub const MAX_KDF_M_COST: u32 = 1024 * 1024;
+pub const MAX_KDF_T_COST: u32 = 10;
+pub const MAX_KDF_P_COST: u32 = 4;
+pub const MIN_PASSPHRASE_LEN: usize = 8;
+pub const MAX_PASSPHRASE_LEN: usize = 1024;
+
 /// Argon2id parameters, versioned and stored in the vault header.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KdfParams {
@@ -43,17 +54,49 @@ impl KdfParams {
         }
     }
 
-    /// Cheap parameters for tests only.
+    /// Lowest-cost parameters accepted by the policy, used by tests.
     pub fn fast_for_tests() -> Self {
-        Self::new(512, 1, 1)
+        Self::new(MIN_KDF_M_COST, MIN_KDF_T_COST, 1)
     }
 
-    /// Derives the key-encryption key from a passphrase (or recovery phrase).
-    pub fn derive_kek(&self, passphrase: &str) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+    /// Refuses parameters outside the Argon2id policy bounds.
+    pub fn validate(&self) -> Result<()> {
         if self.version != KDF_PARAMS_VERSION {
             return Err(JidarError::Crypto(format!(
                 "unsupported KDF params version {}",
                 self.version
+            )));
+        }
+        if self.m_cost < MIN_KDF_M_COST || self.m_cost > MAX_KDF_M_COST {
+            return Err(JidarError::Crypto(format!(
+                "Argon2 memory cost {} KiB is outside the allowed range",
+                self.m_cost
+            )));
+        }
+        if self.t_cost < MIN_KDF_T_COST || self.t_cost > MAX_KDF_T_COST {
+            return Err(JidarError::Crypto(format!(
+                "Argon2 time cost {} is outside the allowed range",
+                self.t_cost
+            )));
+        }
+        if self.p_cost == 0 || self.p_cost > MAX_KDF_P_COST {
+            return Err(JidarError::Crypto(format!(
+                "Argon2 parallelism {} is outside the allowed range",
+                self.p_cost
+            )));
+        }
+        if self.salt.len() != SALT_LEN {
+            return Err(JidarError::Crypto("invalid Argon2 salt length".into()));
+        }
+        Ok(())
+    }
+
+    /// Derives the key-encryption key from a passphrase (or recovery phrase).
+    pub fn derive_kek(&self, passphrase: &str) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+        self.validate()?;
+        if passphrase.len() > MAX_PASSPHRASE_LEN {
+            return Err(JidarError::Crypto(format!(
+                "passphrase is longer than {MAX_PASSPHRASE_LEN} bytes"
             )));
         }
         let params = Params::new(self.m_cost, self.t_cost, self.p_cost, Some(KEY_LEN))
@@ -95,17 +138,48 @@ pub fn calibrate_kdf(target_secs: f32) -> KdfParams {
         if !ok || elapsed >= 0.05 {
             let ratio = if ok { (target_secs / elapsed).clamp(0.25, 4.0) } else { 1.0 };
             let next = ((m_cost as f32) * ratio) as u32;
-            m_cost = next.clamp(8 * p_cost, 1024 * 1024);
+            m_cost = next.clamp(MIN_KDF_M_COST.max(8 * p_cost), MAX_KDF_M_COST);
             params.m_cost = m_cost;
             if (elapsed - target_secs).abs() <= target_secs * 0.35 {
                 break;
             }
         } else {
-            m_cost = (m_cost * 2).min(1024 * 1024);
+            m_cost = (m_cost.saturating_mul(2)).min(MAX_KDF_M_COST);
             params.m_cost = m_cost;
         }
     }
+
+    // A final spot check evens out the noise of a single sample: a run that
+    // lands well under the target is scaled up once, a slow one scaled down.
+    let check = KdfParams {
+        version: KDF_PARAMS_VERSION,
+        m_cost,
+        t_cost,
+        p_cost,
+        salt: params.salt.clone(),
+    };
+    let start = Instant::now();
+    if check.derive_kek("jidar-calibration-passphrase").is_ok() {
+        let elapsed = start.elapsed().as_secs_f32();
+        if elapsed > 0.0 && (elapsed < target_secs * 0.5 || elapsed > target_secs * 1.5) {
+            let ratio = (target_secs / elapsed).clamp(0.5, 2.0);
+            params.m_cost = ((m_cost as f32) * ratio) as u32;
+            params.m_cost = params.m_cost.clamp(MIN_KDF_M_COST.max(8 * p_cost), MAX_KDF_M_COST);
+        }
+    }
     params
+}
+
+/// Constant-time equality for digests and MACs.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// HKDF-SHA256 single-block subkey (32 bytes).

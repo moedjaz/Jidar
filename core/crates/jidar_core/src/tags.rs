@@ -90,9 +90,14 @@ impl Session {
         let collection_id: String = conn
             .query_row("SELECT collection_id FROM notes WHERE id = ?1", params![note_id], |r| r.get(0))
             .map_err(|_| JidarError::NotFound(format!("note {note_id}")))?;
-        let _: String = conn
+        let tag_collection: String = conn
             .query_row("SELECT collection_id FROM tags WHERE id = ?1", params![tag_id], |r| r.get(0))
             .map_err(|_| JidarError::NotFound(format!("tag {tag_id}")))?;
+        if tag_collection != collection_id {
+            return Err(JidarError::Storage(
+                "tag belongs to another collection".into(),
+            ));
+        }
         conn.execute(
             "INSERT OR REPLACE INTO item_tags (tag_id, item_type, item_id, collection_id) VALUES (?1, 'note', ?2, ?3)",
             params![tag_id, note_id, collection_id],
@@ -129,12 +134,13 @@ impl Session {
 }
 
 impl Session {
-    fn item_collection(&self, item_type: &str, item_id: &str) -> Result<String> {
+    pub(crate) fn item_collection(&self, item_type: &str, item_id: &str) -> Result<String> {
         let sql = match item_type {
             "note" => "SELECT collection_id FROM notes WHERE id = ?1",
             "secret" => "SELECT collection_id FROM secrets WHERE id = ?1",
             "file" => "SELECT collection_id FROM files WHERE id = ?1",
             "link" => "SELECT collection_id FROM links WHERE id = ?1",
+            "document" => "SELECT collection_id FROM documents WHERE id = ?1",
             _ => return Err(JidarError::NotFound(format!("{item_type} {item_id}"))),
         };
         self.conn()?
@@ -146,9 +152,14 @@ impl Session {
     pub fn add_item_tag(&self, item_type: &str, item_id: &str, tag_id: &str) -> Result<()> {
         let collection_id = self.item_collection(item_type, item_id)?;
         let conn = self.conn()?;
-        let _: String = conn
+        let tag_collection: String = conn
             .query_row("SELECT collection_id FROM tags WHERE id = ?1", params![tag_id], |r| r.get(0))
             .map_err(|_| JidarError::NotFound(format!("tag {tag_id}")))?;
+        if tag_collection != collection_id {
+            return Err(JidarError::Storage(
+                "tag belongs to another collection".into(),
+            ));
+        }
         conn.execute(
             "INSERT OR REPLACE INTO item_tags (tag_id, item_type, item_id, collection_id) VALUES (?1, ?2, ?3, ?4)",
             params![tag_id, item_type, item_id, collection_id],

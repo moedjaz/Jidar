@@ -67,8 +67,28 @@ class RustVaultBackend implements VaultBackend {
   Future<void> lock(int handle) => rust.lockVault(handle: _h(handle));
 
   @override
-  Future<void> changePassphrase(int handle, String newPassphrase) =>
-      rust.changePassphrase(handle: _h(handle), newPassphrase: newPassphrase);
+  Future<void> changePassphrase(int handle, String currentPassphrase, String newPassphrase) =>
+      rust.changePassphrase(
+        handle: _h(handle),
+        currentPassphrase: currentPassphrase,
+        newPassphrase: newPassphrase,
+      );
+
+  @override
+  Future<void> resetPassphraseWithRecovery(int handle, String phrase, String newPassphrase) =>
+      rust.resetPassphraseWithRecovery(
+        handle: _h(handle),
+        phrase: phrase,
+        newPassphrase: newPassphrase,
+      );
+
+  @override
+  Future<String> rotateRecoveryPhrase(int handle, String currentPassphrase) =>
+      rust.rotateRecoveryPhrase(handle: _h(handle), currentPassphrase: currentPassphrase);
+
+  @override
+  Future<bool> sessionUnlockedWithRecovery(int handle) =>
+      rust.sessionUnlockedWithRecovery(handle: _h(handle));
 
   @override
   Future<List<VaultCollection>> listCollections(int handle) async =>
@@ -796,15 +816,15 @@ class RustVaultBackend implements VaultBackend {
           .toList();
 
   @override
-  Future<String> biometricEnroll(int handle) => rust.biometricEnroll(handle: _h(handle));
+  Future<Uint8List> biometricEnroll(int handle) => rust.biometricEnroll(handle: _h(handle));
 
   @override
   Future<bool> biometricEnrolled(String path) => rust.biometricEnrolled(path: path);
 
   @override
-  Future<void> biometricDisable(String path) => rust.biometricDisable(path: path);
+  Future<void> biometricDisable(int handle) => rust.biometricDisable(handle: _h(handle));
 
   @override
-  Future<int> unlockWithBiometric(String path, String secretHex) async =>
-      (await rust.unlockVaultWithBiometric(path: path, secretHex: secretHex)).toInt();
+  Future<int> unlockWithBiometric(String path, Uint8List secret) async =>
+      (await rust.unlockVaultWithBiometric(path: path, secret: secret)).toInt();
 }

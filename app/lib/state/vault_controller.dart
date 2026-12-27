@@ -18,15 +18,30 @@ enum ItemViewMode { list, grid }
 
 /// Application state for one vault window. All cryptography happens in the backend;
 /// this controller only drives the UI and the auto-lock timer.
-class VaultController extends ChangeNotifier {
+class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   VaultController({
     required this.backend,
     required this.vaultPath,
     this.autoLockSeconds = 300,
     this.appearance = ThemeMode.system,
   }) {
+    WidgetsBinding.instance.addObserver(this);
     PlatformBridge.ensureInitialized();
     PlatformBridge.onEvent = _onNativeEvent;
+    AndroidBridge.ensureInitialized();
+    AndroidBridge.onSharedText = (text) {
+      if (_handle != null) {
+        _pendingSharedLink = text;
+        notifyListeners();
+      }
+    };
+    AndroidBridge.onEvent = (event) {
+      // Screen-off and leaving the app for another task always lock, even
+      // while a system file picker launched by Jidar is open.
+      if ((event == 'screenOff' || event == 'userLeft') && _handle != null) {
+        lock();
+      }
+    };
   }
 
   final VaultBackend backend;
@@ -71,7 +86,11 @@ class VaultController extends ChangeNotifier {
   int _globalDays = 0;
   bool _globalFavouritesOnly = false;
   int _clipboardClearSeconds = 30;
-  bool _hideFromCapture = false;
+  bool _hideFromCapture = true;
+  bool _notificationTitles = false;
+  String? _pendingSharedLink;
+  bool _unlockedWithRecovery = false;
+  int _nativePickerDepth = 0;
   bool _expiryReminders = true;
   bool _trayEnabled = false;
   bool _helloEnrolled = false;
@@ -136,6 +155,9 @@ class VaultController extends ChangeNotifier {
   bool get trayEnabled => _trayEnabled;
   bool get helloEnrolled => _helloEnrolled;
   bool get helloAvailable => _helloAvailable;
+  bool get notificationTitles => _notificationTitles;
+  String? get pendingSharedLink => _pendingSharedLink;
+  bool get unlockedWithRecovery => _unlockedWithRecovery;
 
   /// True on platforms with a system biometric/Hello unlock (Windows, Android).
   bool get biometricSupported => Platform.isWindows || Platform.isAndroid;
@@ -153,6 +175,9 @@ class VaultController extends ChangeNotifier {
 
 
   Future<void> init() async {
+    // Capture protection is on from the moment the window exists, so the
+    // recovery phrase shown during onboarding is never capturable.
+    await PlatformBridge.setCaptureProtection(true);
     _hasVault = await backend.vaultExists(vaultPath);
     _initializing = false;
     _helloAvailable = Platform.isAndroid
@@ -171,9 +196,27 @@ class VaultController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Leaving the app (backgrounding on Android, minimising or hiding on the
+  /// desktop) locks the vault at once. A system file picker pauses the Android
+  /// activity without backgrounding it, so that pause is skipped; screen-off
+  /// still locks through the native event.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      if (_handle != null && !nativePickerOpen) {
+        lock();
+      }
+    }
+  }
+
   /// Locks immediately when Windows locks the session or the machine sleeps/wakes.
   void _onNativeEvent(String event) {
-    if (event == 'sessionLocked' || event == 'suspended' || event == 'resumed') {
+    if (event == 'sessionLocked' ||
+        event == 'suspended' ||
+        event == 'resumed' ||
+        event == 'trayHidden') {
       if (_handle != null) lock();
     }
   }
@@ -252,10 +295,13 @@ class VaultController extends ChangeNotifier {
     _collections = await backend.listCollections(_handle!);
     _current = _collections.isEmpty ? null : _collections.first;
     await _loadCurrent();
+    _unlockedWithRecovery = await backend.sessionUnlockedWithRecovery(_handle!);
     if (Platform.isAndroid) {
+      // A shared URL is untrusted input: hold it for confirmation, never save
+      // or fetch it automatically.
       final shared = await AndroidBridge.takeSharedText();
-      if (shared != null && shared.isNotEmpty && _current != null) {
-        await addLink(shared);
+      if (shared != null && shared.isNotEmpty) {
+        _pendingSharedLink = shared;
       }
     }
     _busy = false;
@@ -263,9 +309,41 @@ class VaultController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True while a system file picker (SAF) is open on top of Jidar. Android
+  /// pauses the activity for the picker; that pause must not lock the vault.
+  bool get nativePickerOpen => _nativePickerDepth > 0;
+
+  void beginNativePicker() {
+    _nativePickerDepth++;
+    AndroidBridge.pickerStarted();
+  }
+
+  void endNativePicker() {
+    if (_nativePickerDepth > 0) _nativePickerDepth--;
+  }
+
+  /// Saves the link shared from another app after the user confirmed it.
+  Future<void> acceptSharedLink() async {
+    final link = _pendingSharedLink;
+    _pendingSharedLink = null;
+    if (link != null && link.isNotEmpty && _current != null) {
+      await addLink(link, enrich: false);
+    }
+    notifyListeners();
+  }
+
+  /// Discards a link shared from another app.
+  void dismissSharedLink() {
+    _pendingSharedLink = null;
+    notifyListeners();
+  }
+
   Future<void> lock() async {
     final handle = _handle;
     _autoLockTimer?.cancel();
+    await _clearClipboardIfOurs();
+    _pendingSharedLink = null;
+    _unlockedWithRecovery = false;
     _handle = null;
     _current = null;
     _collections = [];
@@ -374,7 +452,9 @@ class VaultController extends ChangeNotifier {
     _usage = await backend.storageUsage(handle, collection.id);
     _clipboardClearSeconds =
         int.tryParse(await backend.getSetting(handle, 'clipboard_clear_seconds', '30')) ?? 30;
-    _hideFromCapture = (await backend.getSetting(handle, 'hide_from_capture', 'false')) == 'true';
+    _hideFromCapture = (await backend.getSetting(handle, 'hide_from_capture', 'true')) != 'false';
+    _notificationTitles =
+        (await backend.getSetting(handle, 'notification_titles', 'false')) == 'true';
     _expiryReminders = (await backend.getSetting(handle, 'expiry_reminders', 'true')) != 'false';
     _trayEnabled = (await backend.getSetting(handle, 'tray_enabled', 'false')) == 'true';
     await PlatformBridge.setCaptureProtection(_hideFromCapture);
@@ -420,6 +500,14 @@ class VaultController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setNotificationTitles(bool enabled) async {
+    final handle = _handle;
+    if (handle == null) return;
+    _notificationTitles = enabled;
+    await backend.setSetting(handle, 'notification_titles', enabled ? 'true' : 'false');
+    notifyListeners();
+  }
+
   Future<void> setExpiryReminders(bool enabled) async {
     final handle = _handle;
     if (handle == null) return;
@@ -450,9 +538,13 @@ class VaultController extends ChangeNotifier {
     final stamp = '${today.year}-${today.month}-${today.day}';
     if (_lastExpiryNotice == stamp) return;
     _lastExpiryNotice = stamp;
-    final body = soon.length == 1
+    // Titles stay out of notifications unless the user opts in, so a locked
+    // vault never leaks item names on a lock screen or mirrored display.
+    final body = _notificationTitles && soon.length == 1
         ? '“${soon.first.title}” is due soon.'
-        : '${soon.length} documents or secrets are due soon.';
+        : soon.length == 1
+            ? '1 document or secret is due soon.'
+            : '${soon.length} documents or secrets are due soon.';
     if (Platform.isAndroid) {
       await AndroidBridge.notify('Jidar — expiring soon', body);
     } else {
@@ -473,24 +565,32 @@ class VaultController extends ChangeNotifier {
           return 'Set up a fingerprint or face unlock in Android settings first.';
         }
         final secret = await backend.biometricEnroll(handle);
-        final stored = await AndroidBridge.biometricEnroll(vaultPath, secret);
-        if (!stored) {
-          await backend.biometricDisable(vaultPath);
-          return 'Biometric enrolment was cancelled or failed. Nothing was changed.';
+        try {
+          final stored = await AndroidBridge.biometricEnroll(vaultPath, secret);
+          if (!stored) {
+            await backend.biometricDisable(handle);
+            return 'Biometric enrolment was cancelled or failed. Nothing was changed.';
+          }
+        } finally {
+          secret.fillRange(0, secret.length, 0);
         }
       } else {
         if (!await PlatformBridge.helloAvailable()) {
           return 'Windows Hello is not set up on this Windows account.';
         }
         final secret = await backend.biometricEnroll(handle);
-        final stored = await PlatformBridge.helloEnroll(
-          vaultPath,
-          secret,
-          PlatformBridge.entropyFor(vaultPath),
-        );
-        if (!stored) {
-          await backend.biometricDisable(vaultPath);
-          return 'Windows Hello enrolment failed. Nothing was changed.';
+        try {
+          final stored = await PlatformBridge.helloEnroll(
+            vaultPath,
+            secret,
+            PlatformBridge.entropyFor(vaultPath),
+          );
+          if (!stored) {
+            await backend.biometricDisable(handle);
+            return 'Windows Hello enrolment failed. Nothing was changed.';
+          }
+        } finally {
+          secret.fillRange(0, secret.length, 0);
         }
       }
       _helloEnrolled = true;
@@ -507,9 +607,12 @@ class VaultController extends ChangeNotifier {
     } else {
       await PlatformBridge.helloRemove(vaultPath);
     }
-    try {
-      await backend.biometricDisable(vaultPath);
-    } catch (_) {}
+    final handle = _handle;
+    if (handle != null) {
+      try {
+        await backend.biometricDisable(handle);
+      } catch (_) {}
+    }
     _helloEnrolled = false;
     notifyListeners();
   }
@@ -531,7 +634,11 @@ class VaultController extends ChangeNotifier {
         notifyListeners();
         return false;
       }
-      _handle = await backend.unlockWithBiometric(vaultPath, secret);
+      try {
+        _handle = await backend.unlockWithBiometric(vaultPath, secret);
+      } finally {
+        secret.fillRange(0, secret.length, 0);
+      }
       await _afterUnlock();
       return true;
     } catch (_) {
@@ -844,7 +951,12 @@ class VaultController extends ChangeNotifier {
 
   /// Saves a link locally. When online fetching is on, metadata is fetched
   /// afterwards; an offline or failed fetch leaves the link pending for later.
-  Future<String?> addLink(String url, {String notes = '', String folderId = ''}) async {
+  Future<String?> addLink(
+    String url, {
+    String notes = '',
+    String folderId = '',
+    bool enrich = true,
+  }) async {
     final handle = _handle;
     final collection = _current;
     if (handle == null || collection == null) return null;
@@ -858,7 +970,7 @@ class VaultController extends ChangeNotifier {
       );
       await _loadCurrent();
       notifyListeners();
-      if (_fetchLinkMetadata) {
+      if (enrich && _fetchLinkMetadata) {
         await _enrichQuietly(handle, created.id);
       }
       return null;
@@ -880,6 +992,9 @@ class VaultController extends ChangeNotifier {
   Future<String?> refreshLink(String linkId) async {
     final handle = _handle;
     if (handle == null) return null;
+    if (!_fetchLinkMetadata) {
+      return 'Metadata fetching is turned off in Settings.';
+    }
     try {
       await backend.enrichLink(handle, linkId);
       _linkThumbnails.remove(linkId);
@@ -1154,11 +1269,11 @@ class VaultController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> changePassphrase(String newPassphrase) async {
+  Future<bool> changePassphrase(String currentPassphrase, String newPassphrase) async {
     final handle = _handle;
     if (handle == null) return false;
     try {
-      await backend.changePassphrase(handle, newPassphrase);
+      await backend.changePassphrase(handle, currentPassphrase, newPassphrase);
       return true;
     } catch (e) {
       _error = _friendly(e);
@@ -1167,8 +1282,48 @@ class VaultController extends ChangeNotifier {
     }
   }
 
+  /// Sets a new passphrase for a session opened with the recovery phrase.
+  Future<bool> resetPassphraseWithRecovery(String phrase, String newPassphrase) async {
+    final handle = _handle;
+    if (handle == null) return false;
+    try {
+      await backend.resetPassphraseWithRecovery(handle, phrase, newPassphrase);
+      return true;
+    } catch (e) {
+      _error = _friendly(e);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Issues a fresh recovery phrase after re-verifying the current passphrase;
+  /// the old phrase stops working immediately.
+  Future<String?> rotateRecoveryPhrase(String currentPassphrase) async {
+    final handle = _handle;
+    if (handle == null) return null;
+    try {
+      return await backend.rotateRecoveryPhrase(handle, currentPassphrase);
+    } catch (e) {
+      _error = _friendly(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
   String _friendly(Object e) {
     final text = e.toString();
+    if (text.contains('too many attempts')) {
+      return 'Too many attempts. Wait a moment and try again.';
+    }
+    if (text.contains('does not match this vault database')) {
+      return 'This vault’s files do not match each other. Restore a backup or check the vault folder.';
+    }
+    if (text.contains('vault database is missing')) {
+      return 'The vault database is missing. Restore a backup to recover your vault.';
+    }
+    if (text.contains('passphrase must be')) {
+      return 'Use a passphrase between 8 and 1024 characters.';
+    }
     if (text.contains('InvalidCredentials') || text.contains('invalid credentials')) {
       return 'Incorrect passphrase.';
     }
@@ -1190,7 +1345,11 @@ class VaultController extends ChangeNotifier {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _autoLockTimer?.cancel();
+    _clipboardTimer?.cancel();
+    // Best effort: clear a copied secret when the window closes.
+    _clearClipboardIfOurs();
     super.dispose();
   }
 }

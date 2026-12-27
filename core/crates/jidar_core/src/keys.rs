@@ -65,18 +65,20 @@ pub(crate) fn unwrap_master_key(
     purpose: &[u8],
     ciphertext: &[u8],
 ) -> Result<MasterKey> {
-    let pt = aead_decrypt(
-        kek,
-        &aad(&[b"jidar.master-key.v1", purpose, vault_id.as_bytes()]),
-        ciphertext,
-    )
-    .map_err(|_| JidarError::InvalidCredentials)?;
+    let pt = zeroize::Zeroizing::new(
+        aead_decrypt(
+            kek,
+            &aad(&[b"jidar.master-key.v1", purpose, vault_id.as_bytes()]),
+            ciphertext,
+        )
+        .map_err(|_| JidarError::InvalidCredentials)?,
+    );
     if pt.len() != KEY_LEN {
         return Err(JidarError::InvalidCredentials);
     }
-    let mut bytes = [0u8; KEY_LEN];
+    let mut bytes = zeroize::Zeroizing::new([0u8; KEY_LEN]);
     bytes.copy_from_slice(&pt);
-    Ok(MasterKey::from_bytes(bytes))
+    Ok(MasterKey::from_bytes(*bytes))
 }
 
 pub(crate) fn collection_key_aad(vault_id: &str, collection_id: &str) -> Vec<u8> {

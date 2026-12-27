@@ -5,30 +5,43 @@ use crate::error::{JidarError, Result};
 
 /// The recovery phrase shown once at vault creation: 24 BIP39 words (256 bits).
 #[derive(Clone)]
-pub struct RecoveryPhrase(String);
+pub struct RecoveryPhrase(zeroize::Zeroizing<String>);
 
 impl RecoveryPhrase {
     /// Generates a fresh 24-word phrase from OS entropy.
     pub fn generate() -> Result<Self> {
-        let entropy = random_bytes(32);
+        let entropy = zeroize::Zeroizing::new(random_bytes(32));
         let mnemonic = Mnemonic::from_entropy_in(Language::English, &entropy)
             .map_err(|e| JidarError::Crypto(format!("recovery phrase generation failed: {e}")))?;
-        Ok(Self(mnemonic.to_string()))
+        Ok(Self(zeroize::Zeroizing::new(mnemonic.to_string())))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
+    /// Collapses runs of whitespace and lowercases, so a phrase pasted with
+    /// line breaks, tabs or capitals validates and derives the same key.
+    pub fn normalize(phrase: &str) -> zeroize::Zeroizing<String> {
+        let mut out = zeroize::Zeroizing::new(String::new());
+        for (i, word) in phrase.split_whitespace().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            out.extend(word.chars().flat_map(|c| c.to_lowercase()));
+        }
+        out
+    }
+
     /// Validates the phrase (BIP39 checksum, 24 words) and returns its 256-bit entropy.
     pub fn validate(phrase: &str) -> Result<[u8; 32]> {
-        let normalized = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+        let normalized = Self::normalize(phrase);
         if normalized.split(' ').count() != 24 {
             return Err(JidarError::InvalidRecoveryPhrase);
         }
         let mnemonic = Mnemonic::parse_in_normalized(Language::English, &normalized)
             .map_err(|_| JidarError::InvalidRecoveryPhrase)?;
-        let entropy = mnemonic.to_entropy();
+        let entropy = zeroize::Zeroizing::new(mnemonic.to_entropy());
         if entropy.len() != 32 {
             return Err(JidarError::InvalidRecoveryPhrase);
         }

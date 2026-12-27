@@ -133,9 +133,24 @@ String _decodeXmlEntities(String input) => input
   return code == null ? m.group(0)! : String.fromCharCode(code);
 });
 
+/// Caps for Office documents treated as untrusted input: a zip bomb must not
+/// exhaust memory before the preview gives up.
+const int _maxZipEntries = 2000;
+const int _maxZipEntryBytes = 64 * 1024 * 1024;
+const int _maxZipTotalBytes = 128 * 1024 * 1024;
+
 Archive? _openZip(Uint8List bytes) {
   try {
-    return ZipDecoder().decodeBytes(bytes, verify: false);
+    final archive = ZipDecoder().decodeBytes(bytes, verify: false);
+    if (archive.files.length > _maxZipEntries) return null;
+    var total = 0;
+    for (final file in archive.files) {
+      final size = file.size;
+      if (size < 0 || size > _maxZipEntryBytes) return null;
+      total += size;
+      if (total > _maxZipTotalBytes) return null;
+    }
+    return archive;
   } catch (_) {
     return null;
   }

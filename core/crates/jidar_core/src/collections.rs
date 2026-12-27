@@ -149,12 +149,50 @@ impl Session {
     }
 
     pub fn delete_collection(&self, id: &str) -> Result<()> {
-        let changed = self
-            .conn()?
+        let conn = self.conn()?;
+        let mut blob_ids: Vec<String> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT id FROM files WHERE collection_id = ?1")
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![id], |r| r.get::<_, String>(0))
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            for row in rows {
+                blob_ids.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+            }
+        }
+        {
+            let mut stmt = conn
+                .prepare("SELECT thumbnail_blob_id FROM links WHERE collection_id = ?1 AND thumbnail_blob_id IS NOT NULL")
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![id], |r| r.get::<_, String>(0))
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            for row in rows {
+                blob_ids.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+            }
+        }
+        let changed = conn
             .execute("DELETE FROM collections WHERE id = ?1", params![id])
             .map_err(|e| JidarError::Storage(e.to_string()))?;
         if changed == 0 {
             return Err(JidarError::NotFound(format!("collection {id}")));
+        }
+        for table in [
+            "fts_files",
+            "fts_notes",
+            "fts_links",
+            "fts_secrets",
+            "fts_documents",
+        ] {
+            let _ = conn.execute(
+                &format!("DELETE FROM {table} WHERE collection_id = ?1"),
+                params![id],
+            );
+        }
+        for blob_id in blob_ids {
+            let _ = self.blob_store().delete(&blob_id);
         }
         Ok(())
     }
