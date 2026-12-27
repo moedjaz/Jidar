@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jidar/fake_backend.dart';
 import 'package:jidar/main.dart';
+import 'package:jidar/models.dart';
 import 'package:jidar/platform/android_bridge.dart';
 import 'package:jidar/platform/platform_bridge.dart';
+import 'package:jidar/screens/vault_shell.dart';
+import 'package:jidar/theme.dart';
 import 'package:jidar/state/vault_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -637,5 +641,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('add-link-button')), findsOneWidget);
   });
+
+  testWidgets('activity banner covers long operations and empty states guide the user', (tester) async {
+    final backend = _SlowBackupBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    addTearDown(controller.dispose);
+    await controller.init();
+    expect(await controller.unlock('correct-secret'), isTrue);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildJidarTheme(Brightness.light),
+      home: VaultShell(controller: controller),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('No collection selected'), findsOneWidget);
+
+    final pending = controller.createBackup('C:/tmp/jidar-test.jidb');
+    await tester.pump();
+    expect(find.text('Writing encrypted backup…'), findsOneWidget);
+    backend.release();
+    await pending;
+    await tester.pumpAndSettle();
+    expect(find.text('Writing encrypted backup…'), findsNothing);
+    expect(controller.activity, isNull);
+
+    controller.selectSection(VaultSection.settings);
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 10 && find.byKey(const Key('about-tile')).evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byKey(const Key('about-tile')), findsOneWidget);
+    expect(find.text('Version 0.1.0 — offline-first personal security vault'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('shortcuts-tile')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ctrl+L'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+  });
 }
+
+class _SlowBackupBackend extends FakeVaultBackend {
+  Completer<void>? _gate;
+
+  void release() {
+    _gate?.complete();
+    _gate = null;
+  }
+
+  @override
+  Future<BackupInfo> createBackup(int handle, String destination) async {
+    _gate = Completer<void>();
+    await _gate!.future;
+    return super.createBackup(handle, destination);
+  }
+}
+
 

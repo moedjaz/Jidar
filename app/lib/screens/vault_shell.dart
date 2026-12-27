@@ -14,6 +14,7 @@ import '../platform/platform_bridge.dart';
 import '../previews.dart';
 import '../state/vault_controller.dart';
 import '../theme.dart';
+import '../version.dart';
 
 class VaultShell extends StatefulWidget {
   const VaultShell({super.key, required this.controller});
@@ -77,17 +78,27 @@ class _VaultShellState extends State<VaultShell> {
       builder: (context, _) {
         _maybeConfirmSharedLink(context);
         final narrow = MediaQuery.sizeOf(context).width < 720;
-        final body = _dragging
+        final content = _dragging
             ? Container(
                 color: Theme.of(context).colorScheme.primaryContainer,
                 alignment: Alignment.center,
                 child: const Text('Drop files to import them into this collection'),
               )
             : _sectionContent(context);
+        final body = c.activity == null
+            ? content
+            : Column(
+                children: [
+                  _ActivityBanner(label: c.activity!),
+                  Expanded(child: content),
+                ],
+              );
         return CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => _quickOpen(context),
             const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => _quickOpen(context),
+            const SingleActivator(LogicalKeyboardKey.keyL, control: true): () => c.lock(),
+            const SingleActivator(LogicalKeyboardKey.keyL, meta: true): () => c.lock(),
           },
           child: Focus(
             autofocus: true,
@@ -254,7 +265,11 @@ class _VaultShellState extends State<VaultShell> {
     final theme = Theme.of(context);
     final collection = c.currentCollection;
     if (collection == null) {
-      return const Center(child: Text('Create a collection to start adding files.'));
+      return const _EmptyState(
+        icon: Icons.collections_bookmark_outlined,
+        title: 'No collection selected',
+        hint: 'Create a collection to start adding files, notes and secrets.',
+      );
     }
     final files = _folderFilter.isEmpty
         ? c.files
@@ -266,8 +281,15 @@ class _VaultShellState extends State<VaultShell> {
       onDragDone: (detail) async {
         setState(() => _dragging = false);
         for (final file in detail.files) {
-          final bytes = await file.readAsBytes();
-          await c.importFile(file.name, _mimeFor(file.name), bytes);
+          try {
+            final bytes = await file.readAsBytes();
+            await c.importFile(file.name, _mimeFor(file.name), bytes);
+          } catch (e) {
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Could not import ${file.name}: ${c.friendlyError(e)}')),
+            );
+          }
         }
       },
       child: Padding(
@@ -334,11 +356,10 @@ class _VaultShellState extends State<VaultShell> {
             const SizedBox(height: 16),
             Expanded(
               child: files.isEmpty
-                  ? Center(
-                      child: Text(
-                        'No files yet — import or drag and drop files onto this window.',
-                        style: theme.textTheme.bodyMedium,
-                      ),
+                  ? const _EmptyState(
+                      icon: Icons.folder_open_outlined,
+                      title: 'No files yet',
+                      hint: 'Import files, or drag and drop them onto this window.',
                     )
                   : c.viewMode == ItemViewMode.list
                       ? ListView.separated(
@@ -419,8 +440,15 @@ class _VaultShellState extends State<VaultShell> {
         ])) ??
         const <XFile>[];
     for (final file in picked) {
-      final bytes = await file.readAsBytes();
-      await c.importFile(file.name, _mimeFor(file.name), bytes);
+      try {
+        final bytes = await file.readAsBytes();
+        await c.importFile(file.name, _mimeFor(file.name), bytes);
+      } catch (e) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not import ${file.name}: ${c.friendlyError(e)}')),
+        );
+      }
     }
   }
 
@@ -578,7 +606,7 @@ class _VaultShellState extends State<VaultShell> {
       );
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Preview failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Preview failed: ${c.friendlyError(e)}')));
       }
     }
   }
@@ -776,7 +804,11 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           Expanded(
             child: notes.isEmpty
-                ? Center(child: Text('No notes yet.', style: theme.textTheme.bodyMedium))
+                ? const _EmptyState(
+                    icon: Icons.sticky_note_2_outlined,
+                    title: 'No notes yet.',
+                    hint: 'Create a note to capture anything — Markdown formatting is supported.',
+                  )
                 : ListView.separated(
                     itemCount: notes.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
@@ -909,7 +941,11 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           Expanded(
             child: docs.isEmpty
-                ? Center(child: Text('No documents yet.', style: theme.textTheme.bodyMedium))
+                ? const _EmptyState(
+                    icon: Icons.badge_outlined,
+                    title: 'No documents yet.',
+                    hint: 'Add a document to track its number, dates and attached scans.',
+                  )
                 : ListView.separated(
                     itemCount: docs.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
@@ -1549,7 +1585,11 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           Expanded(
             child: links.isEmpty
-                ? Center(child: Text('No links saved yet.', style: theme.textTheme.bodyMedium))
+                ? const _EmptyState(
+                    icon: Icons.link_outlined,
+                    title: 'No links saved yet.',
+                    hint: 'Save a link with the button above. Jidar can fetch titles when online fetching is on.',
+                  )
                 : c.viewMode == ItemViewMode.grid
                     ? GridView.builder(
                         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -1724,8 +1764,10 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 16),
           Expanded(
             child: items.isEmpty
-                ? Center(
-                    child: Text('Nothing expiring in the next 30 days.', style: theme.textTheme.bodyMedium),
+                ? const _EmptyState(
+                    icon: Icons.event_available_outlined,
+                    title: 'Nothing expiring in the next 30 days.',
+                    hint: 'Documents and secrets with an expiry date show up here.',
                   )
                 : ListView.separated(
                     itemCount: items.length,
@@ -1826,7 +1868,11 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           Expanded(
             child: secrets.isEmpty
-                ? Center(child: Text('No secrets yet.', style: theme.textTheme.bodyMedium))
+                ? const _EmptyState(
+                    icon: Icons.key_outlined,
+                    title: 'No secrets yet.',
+                    hint: 'Add a password, key or code. Values stay masked until you reveal them.',
+                  )
                 : ListView.separated(
                     itemCount: secrets.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
@@ -2213,7 +2259,11 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           Expanded(
             child: entries.isEmpty
-                ? Center(child: Text('Nothing favourited yet.', style: theme.textTheme.bodyMedium))
+                ? const _EmptyState(
+                    icon: Icons.star_outline,
+                    title: 'Nothing favourited yet.',
+                    hint: 'Star a file, note, document, secret or link to pin it here.',
+                  )
                 : ListView(
                     children: [
                       for (final f in entries)
@@ -2251,7 +2301,11 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           Expanded(
             child: isEmpty
-                ? Center(child: Text('Recently deleted is empty.', style: theme.textTheme.bodyMedium))
+                ? const _EmptyState(
+                    icon: Icons.delete_outline,
+                    title: 'Recently deleted is empty.',
+                    hint: 'Deleted items wait here until you restore or purge them.',
+                  )
                 : ListView(
                     children: [
                       for (final file in c.deletedFiles)
@@ -2578,9 +2632,10 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           if (c.smartFolders.isEmpty)
             Expanded(
-              child: Center(
-                child: Text('No smart folders yet. Search, then choose “Save as smart folder”.',
-                    style: theme.textTheme.bodyMedium),
+              child: const _EmptyState(
+                icon: Icons.bookmark_border,
+                title: 'No smart folders yet.',
+                hint: 'Search, then choose “Save as smart folder” to keep it here.',
               ),
             )
           else
@@ -2659,7 +2714,11 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: 12),
           Expanded(
             child: c.recentItems.isEmpty
-                ? Center(child: Text('Nothing added yet.', style: theme.textTheme.bodyMedium))
+                ? const _EmptyState(
+                    icon: Icons.history,
+                    title: 'Nothing added yet.',
+                    hint: 'New files, notes, documents and links appear here first.',
+                  )
                 : ListView.separated(
                     itemCount: c.recentItems.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
@@ -2928,6 +2987,84 @@ class _VaultShellState extends State<VaultShell> {
               if (v != null) c.setAutoLockSeconds(v);
             },
           ),
+          const SizedBox(height: 12),
+          Text('About', style: theme.textTheme.titleMedium),
+          ListTile(
+            key: const Key('about-tile'),
+            leading: const Icon(Icons.info_outline),
+            title: const Text('About Jidar'),
+            subtitle: Text('Version $kJidarVersion — offline-first personal security vault'),
+            onTap: () => _showAbout(context),
+          ),
+          ListTile(
+            key: const Key('shortcuts-tile'),
+            leading: const Icon(Icons.keyboard_outlined),
+            title: const Text('Keyboard shortcuts'),
+            subtitle: const Text('Ctrl+K quick open · Ctrl+L lock the vault'),
+            onTap: () => _showShortcuts(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAbout(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Jidar'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Version $kJidarVersion', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            const Text(
+              'An offline-first personal security vault. Your files, documents, secrets, notes and '
+              'links are encrypted on this device with keys that never leave it.',
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'There is no account, no telemetry and no sync. Link metadata fetching is the only '
+              'network feature, and it is limited to public http(s) addresses.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              showLicensePage(
+                context: context,
+                applicationName: 'Jidar',
+                applicationVersion: kJidarVersion,
+              );
+            },
+            child: const Text('Licences'),
+          ),
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showShortcuts(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Keyboard shortcuts'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: const [
+            _ShortcutRow(keys: 'Ctrl+K', action: 'Quick open'),
+            _ShortcutRow(keys: 'Ctrl+L', action: 'Lock the vault'),
+            _ShortcutRow(keys: 'Enter', action: 'Confirm the open dialog'),
+            _ShortcutRow(keys: 'Esc', action: 'Close the open dialog'),
+          ],
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
         ],
       ),
     );
@@ -2956,7 +3093,7 @@ class _VaultShellState extends State<VaultShell> {
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Backup failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Backup failed: ${c.friendlyError(e)}')));
       }
     }
   }
@@ -3040,7 +3177,7 @@ class _VaultShellState extends State<VaultShell> {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Backup verification failed: $e')),
+          SnackBar(content: Text('Backup verification failed: ${c.friendlyError(e)}')),
         );
       }
     }
@@ -3073,7 +3210,7 @@ class _VaultShellState extends State<VaultShell> {
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore failed: ${c.friendlyError(e)}')));
       }
     }
   }
@@ -3313,7 +3450,11 @@ class _Sidebar extends StatelessWidget {
                     leading: CircleAvatar(
                       radius: 14,
                       backgroundColor: jidarColour(collection.colour),
-                      child: Icon(jidarIcon(collection.icon), size: 15, color: Colors.white),
+                      child: Icon(
+                        jidarIcon(collection.icon),
+                        size: 15,
+                        color: onJidarColour(jidarColour(collection.colour)),
+                      ),
                     ),
                     title: Text(collection.name, overflow: TextOverflow.ellipsis),
                     onTap: () => c.selectCollection(collection.id),
@@ -3418,7 +3559,7 @@ class _Sidebar extends StatelessWidget {
                           radius: 14,
                           backgroundColor: jidarColour(c),
                           child: colour == c
-                              ? const Icon(Icons.check, size: 14, color: Colors.white)
+                              ? Icon(Icons.check, size: 14, color: onJidarColour(jidarColour(c)))
                               : null,
                         ),
                       ),
@@ -3708,3 +3849,104 @@ class _NoteEditorState extends State<_NoteEditor> {
     );
   }
 }
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.icon, required this.title, required this.hint});
+
+  final IconData icon;
+  final String title;
+  final String hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 48, color: muted),
+            const SizedBox(height: 12),
+            Text(title, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Text(
+                hint,
+                style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ActivityBanner extends StatelessWidget {
+  const _ActivityBanner({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: theme.colorScheme.onSecondaryContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ShortcutRow extends StatelessWidget {
+  const _ShortcutRow({required this.keys, required this.action});
+
+  final String keys;
+  final String action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(keys, style: theme.textTheme.labelMedium),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Text(action, style: theme.textTheme.bodyMedium)),
+        ],
+      ),
+    );
+  }
+}
+
+

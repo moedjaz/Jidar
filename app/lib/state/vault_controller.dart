@@ -91,6 +91,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   String? _pendingSharedLink;
   bool _unlockedWithRecovery = false;
   int _nativePickerDepth = 0;
+  String? _activity;
   bool _expiryReminders = true;
   bool _trayEnabled = false;
   bool _helloEnrolled = false;
@@ -250,7 +251,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       return phrase;
     } catch (e) {
-      _error = _friendly(e);
+      _error = friendlyError(e);
       _busy = false;
       notifyListeners();
       return null;
@@ -266,7 +267,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       await _afterUnlock();
       return true;
     } catch (e) {
-      _error = _friendly(e);
+      _error = friendlyError(e);
       _busy = false;
       notifyListeners();
       return false;
@@ -282,7 +283,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       await _afterUnlock();
       return true;
     } catch (e) {
-      _error = _friendly(e);
+      _error = friendlyError(e);
       _busy = false;
       notifyListeners();
       return false;
@@ -312,6 +313,21 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   /// True while a system file picker (SAF) is open on top of Jidar. Android
   /// pauses the activity for the picker; that pause must not lock the vault.
   bool get nativePickerOpen => _nativePickerDepth > 0;
+
+  /// A short label for a long-running operation (import, export, backup), or
+  /// null when nothing is in progress. The shell shows it as a progress banner.
+  String? get activity => _activity;
+
+  Future<T> _tracked<T>(String label, Future<T> Function() action) async {
+    _activity = label;
+    notifyListeners();
+    try {
+      return await action();
+    } finally {
+      _activity = null;
+      notifyListeners();
+    }
+  }
 
   void beginNativePicker() {
     _nativePickerDepth++;
@@ -597,7 +613,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       return null;
     } catch (e) {
-      return _friendly(e);
+      return friendlyError(e);
     }
   }
 
@@ -670,7 +686,10 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     final handle = _handle;
     final collection = _current;
     if (handle == null || collection == null) return null;
-    final file = await backend.importFile(handle, collection.id, name, mimeType, data);
+    final file = await _tracked(
+      'Encrypting and saving $name…',
+      () => backend.importFile(handle, collection.id, name, mimeType, data),
+    );
     await _loadCurrent();
     notifyListeners();
     return file;
@@ -791,7 +810,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> exportFile(String fileId, String destination) async {
-    await backend.exportFile(_handle!, fileId, destination);
+    await _tracked('Exporting file…', () => backend.exportFile(_handle!, fileId, destination));
   }
 
   Future<void> createFolder(String name) async {
@@ -975,7 +994,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       }
       return null;
     } catch (e) {
-      return _friendly(e);
+      return friendlyError(e);
     }
   }
 
@@ -1002,7 +1021,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       return null;
     } catch (e) {
-      return _friendly(e);
+      return friendlyError(e);
     }
   }
 
@@ -1148,7 +1167,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       return null;
     } catch (e) {
-      return _friendly(e);
+      return friendlyError(e);
     }
   }
 
@@ -1213,24 +1232,36 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<BackupInfo> createBackup(String destination) =>
-      backend.createBackup(_handle!, destination);
+  Future<BackupInfo> createBackup(String destination) => _tracked(
+        'Writing encrypted backup…',
+        () => backend.createBackup(_handle!, destination),
+      );
 
-  Future<BackupSummary> verifyBackup(String path, String passphrase) =>
-      backend.verifyBackup(path, passphrase);
+  Future<BackupSummary> verifyBackup(String path, String passphrase) => _tracked(
+        'Verifying backup…',
+        () => backend.verifyBackup(path, passphrase),
+      );
 
-  Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase) =>
-      backend.verifyBackupWithRecovery(path, phrase);
+  Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase) => _tracked(
+        'Verifying backup…',
+        () => backend.verifyBackupWithRecovery(path, phrase),
+      );
 
   Future<BackupSummary> restoreBackup(String path, String destination, String passphrase) =>
-      backend.restoreBackup(path, destination, passphrase);
+      _tracked(
+        'Restoring vault…',
+        () => backend.restoreBackup(path, destination, passphrase),
+      );
 
   Future<BackupSummary> restoreBackupWithRecovery(
     String path,
     String destination,
     String phrase,
   ) =>
-      backend.restoreBackupWithRecovery(path, destination, phrase);
+      _tracked(
+        'Restoring vault…',
+        () => backend.restoreBackupWithRecovery(path, destination, phrase),
+      );
 
   Future<void> restoreNote(String noteId) async {
     await backend.restoreNote(_handle!, noteId);
@@ -1276,7 +1307,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       await backend.changePassphrase(handle, currentPassphrase, newPassphrase);
       return true;
     } catch (e) {
-      _error = _friendly(e);
+      _error = friendlyError(e);
       notifyListeners();
       return false;
     }
@@ -1290,7 +1321,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       await backend.resetPassphraseWithRecovery(handle, phrase, newPassphrase);
       return true;
     } catch (e) {
-      _error = _friendly(e);
+      _error = friendlyError(e);
       notifyListeners();
       return false;
     }
@@ -1304,13 +1335,13 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       return await backend.rotateRecoveryPhrase(handle, currentPassphrase);
     } catch (e) {
-      _error = _friendly(e);
+      _error = friendlyError(e);
       notifyListeners();
       return null;
     }
   }
 
-  String _friendly(Object e) {
+  String friendlyError(Object e) {
     final text = e.toString();
     if (text.contains('too many attempts')) {
       return 'Too many attempts. Wait a moment and try again.';

@@ -73,6 +73,12 @@ const List<String> jidarColours = [
 
 IconData jidarIcon(String name) => jidarIcons[name] ?? Icons.shield_outlined;
 
+/// A foreground colour that stays readable on top of [background].
+Color onJidarColour(Color background) =>
+    ThemeData.estimateBrightnessForColor(background) == Brightness.dark
+        ? Colors.white
+        : Colors.black87;
+
 Color jidarColour(String hex) {
   final cleaned = hex.replaceFirst('#', '');
   final value = int.tryParse(cleaned, radix: 16);
