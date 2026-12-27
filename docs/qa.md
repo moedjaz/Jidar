@@ -93,6 +93,9 @@ device before release.
 
 ### Android
 
+Emulator results, the native-library defect that pass exposed, and the
+step-by-step on-device checklist live in [android-qa.md](android-qa.md).
+
 | Area | What to check | Last verified |
 | --- | --- | --- |
 | Onboarding and unlock | Create a vault, unlock, rotate the recovery phrase | not verified — Android validation pass pending |

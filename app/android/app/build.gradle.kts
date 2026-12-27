@@ -1,5 +1,6 @@
 import java.io.FileInputStream
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -76,4 +77,55 @@ flutter {
 
 dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
+}
+
+// cargokit logs a failed Rust build without failing Gradle, which once let an
+// APK ship without libjidar_core.so. Check the packaged APKs so a broken
+// native build fails the build instead of the app at launch.
+fun registerJidarCoreCheck(buildType: String) {
+    val cap = buildType.replaceFirstChar { it.uppercase() }
+    val checkName = "verifyJidarCore$cap"
+    tasks.register(checkName) {
+        dependsOn("package$cap")
+        doLast {
+            val apkDir = layout.buildDirectory.dir("outputs/apk/$buildType").get().asFile
+            val apks = apkDir.listFiles { file -> file.isFile && file.name.endsWith(".apk") }
+                ?: emptyArray()
+            if (apks.isEmpty()) {
+                throw GradleException("No APKs found in $apkDir to verify the native core.")
+            }
+            for (apk in apks) {
+                val names = ArrayList<String>()
+                ZipFile(apk).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        names.add(entries.nextElement().name)
+                    }
+                }
+                val missing = ArrayList<String>()
+                for (name in names) {
+                    if (!name.startsWith("lib/") || !name.endsWith("/libflutter.so")) continue
+                    val abi = name.removePrefix("lib/").substringBefore("/")
+                    if (!names.contains("lib/$abi/libjidar_core.so")) {
+                        missing.add(abi)
+                    }
+                }
+                if (missing.isNotEmpty()) {
+                    throw GradleException(
+                        "${apk.name} has no libjidar_core.so for ${missing.joinToString()}. " +
+                            "The Rust core build failed - see docs/BUILD.md for the Android " +
+                            "build requirements (Unix-path Perl and make on PATH).",
+                    )
+                }
+            }
+        }
+    }
+    tasks.matching { it.name == "assemble$cap" }.configureEach {
+        dependsOn(checkName)
+    }
+}
+
+afterEvaluate {
+    registerJidarCoreCheck("debug")
+    registerJidarCoreCheck("release")
 }
