@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use jidar_core::api;
 use jidar_core::crypto::random_hex;
 use jidar_core::{JidarError, KdfParams, Vault, CHUNK_SIZE};
 
@@ -693,6 +694,51 @@ fn global_search_filters_recent_and_smart_folders() {
     session.delete_smart_folder(&folder.id).unwrap();
     assert!(session.list_smart_folders(&work.id).unwrap().is_empty());
     assert!(session.run_smart_folder(&folder.id).is_err());
+}
+
+#[test]
+fn api_folders_create_list_rename_move_delete_and_reopen() {
+    const PASS: &str = "correct horse battery staple";
+    let dir = temp_dir("api-folders");
+    let path = dir.join("vault");
+    let path = path.to_string_lossy().into_owned();
+    Vault::create(&path, PASS, Some(KdfParams::fast_for_tests())).unwrap();
+    let handle = api::unlock_vault(path.clone(), PASS.to_string()).unwrap();
+    let collection = api::create_collection(handle, "Work".into(), "folder".into(), "#3F6B5C".into(), 0).unwrap();
+
+    // The bridge receives an empty parent id for a top-level folder.
+    let folder = api::create_folder(handle, collection.id.clone(), String::new(), "Budget".into()).unwrap();
+    assert_eq!(folder.collection_id, collection.id);
+    assert_eq!(folder.parent_id, "");
+    assert_eq!(folder.name, "Budget");
+    let listed = api::list_folders(handle, collection.id.clone()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, folder.id);
+    assert_eq!(listed[0].name, "Budget");
+
+    let child = api::create_folder(handle, collection.id.clone(), folder.id.clone(), "2026".into()).unwrap();
+    assert_eq!(child.parent_id, folder.id);
+
+    let file = api::import_file(handle, collection.id.clone(), "receipt.txt".into(), "text/plain".into(), b"hello".to_vec()).unwrap();
+    assert_eq!(file.folder_id, "");
+    api::move_file(handle, file.id.clone(), folder.id.clone()).unwrap();
+    assert_eq!(api::list_files(handle, collection.id.clone(), false).unwrap()[0].folder_id, folder.id);
+    api::move_file(handle, file.id.clone(), String::new()).unwrap();
+    assert_eq!(api::list_files(handle, collection.id.clone(), false).unwrap()[0].folder_id, "");
+
+    api::rename_folder(handle, folder.id.clone(), "Spending".into()).unwrap();
+    let renamed = api::list_folders(handle, collection.id.clone()).unwrap();
+    assert!(renamed.iter().any(|f| f.id == folder.id && f.name == "Spending"));
+
+    api::delete_folder(handle, child.id).unwrap();
+    api::lock_vault(handle).unwrap();
+    let handle = api::unlock_vault(path, PASS.to_string()).unwrap();
+    let reopened = api::list_folders(handle, collection.id.clone()).unwrap();
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0].name, "Spending");
+    api::delete_folder(handle, folder.id).unwrap();
+    assert!(api::list_folders(handle, collection.id).unwrap().is_empty());
+    api::lock_vault(handle).unwrap();
 }
 
 #[test]
