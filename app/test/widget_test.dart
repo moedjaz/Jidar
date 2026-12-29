@@ -105,25 +105,40 @@ void main() {
     await tester.tap(find.byKey(const Key('unlock-button')));
     await tester.pumpAndSettle();
 
-    // Create the first collection from the sidebar.
+    Future<void> revealCollection(String name, double delta) async {
+      await tester.scrollUntilVisible(
+        find.byKey(Key('collection-$name')),
+        delta,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('collection-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // Create a collection from the sidebar alongside the seeded defaults.
     await tester.tap(find.byKey(const Key('new-collection-button')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Learning');
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Projects');
     await tester.tap(find.byKey(const Key('collection-save')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
+    await revealCollection('Projects', 60);
+    expect(find.byKey(const Key('collection-Projects')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('new-collection-button')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Archive');
     await tester.tap(find.byKey(const Key('collection-save')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('collection-Work')), findsOneWidget);
+    await revealCollection('Archive', 60);
+    expect(find.byKey(const Key('collection-Archive')), findsOneWidget);
 
-    // Switch back to Learning.
-    await tester.tap(find.byKey(const Key('collection-Learning')));
+    // Switch back to Projects.
+    await revealCollection('Projects', -60);
+    await tester.tap(find.byKey(const Key('collection-Projects')));
     await tester.pumpAndSettle();
-    expect(find.text('Learning'), findsWidgets);
+    expect(find.text('Projects'), findsWidgets);
   });
 
   testWidgets('folder dialog creates, renames and deletes folders shown in the files view', (tester) async {
@@ -174,12 +189,6 @@ void main() {
     await tester.tap(find.byKey(const Key('unlock-button')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('new-collection-button')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
-    await tester.tap(find.byKey(const Key('collection-save')));
-    await tester.pumpAndSettle();
-
     await tester.tap(find.byKey(const Key('section-notes')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-note-button')));
@@ -210,12 +219,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
     await tester.tap(find.byKey(const Key('unlock-button')));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('new-collection-button')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
-    await tester.tap(find.byKey(const Key('collection-save')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('section-secrets')));
@@ -262,12 +265,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
     await tester.tap(find.byKey(const Key('unlock-button')));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('new-collection-button')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Personal');
-    await tester.tap(find.byKey(const Key('collection-save')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('section-documents')));
@@ -362,11 +359,8 @@ void main() {
     await tester.tap(find.byKey(const Key('unlock-button')));
     await tester.pumpAndSettle();
 
-    Future<void> makeCollection(String name, String noteTitle) async {
-      await tester.tap(find.byKey(const Key('new-collection-button')));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('collection-name-field')), name);
-      await tester.tap(find.byKey(const Key('collection-save')));
+    Future<void> makeNoteIn(String collection, String noteTitle) async {
+      await tester.tap(find.byKey(Key('collection-$collection')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('section-notes')));
       await tester.pumpAndSettle();
@@ -380,8 +374,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await makeCollection('Work', 'Annual budget');
-    await makeCollection('Personal', 'Holiday budget');
+    await makeNoteIn('Work', 'Annual budget');
+    await makeNoteIn('Personal', 'Holiday budget');
     expect(find.text('Holiday budget'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('section-search')));
@@ -566,12 +560,6 @@ void main() {
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
     await tester.tap(find.byKey(const Key('unlock-button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('new-collection-button')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Work');
-    await tester.tap(find.byKey(const Key('collection-save')));
-    await tester.pumpAndSettle();
-
     await tester.ensureVisible(find.byKey(const Key('section-settings')));
     await tester.tap(find.byKey(const Key('section-settings')));
     await tester.pumpAndSettle();
@@ -661,10 +649,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('mobile-new-collection')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Work');
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Projects');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Work'), findsWidgets);
+    expect(find.text('Projects'), findsWidgets);
 
     await tester.tap(find.byKey(const Key('mobile-more')));
     await tester.pumpAndSettle();
@@ -684,10 +672,15 @@ void main() {
   testWidgets('activity banner covers long operations and empty states guide the user', (tester) async {
     final backend = _SlowBackupBackend();
     await backend.createVault('vault', 'correct-secret');
+    final handle = await backend.unlock('vault', 'correct-secret');
     final controller = VaultController(backend: backend, vaultPath: 'vault');
     addTearDown(controller.dispose);
     await controller.init();
     expect(await controller.unlock('correct-secret'), isTrue);
+    for (final collection in await backend.listCollections(handle)) {
+      await backend.deleteCollection(handle, collection.id);
+    }
+    await controller.refresh();
 
     await tester.pumpWidget(MaterialApp(
       theme: buildJidarTheme(Brightness.light),
@@ -695,6 +688,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('No collection selected'), findsOneWidget);
+    expect(find.text('Create a collection to start adding files, notes and secrets.'), findsNothing);
 
     final pending = controller.createBackup('C:/tmp/jidar-test.jidb');
     await tester.pump();
@@ -753,6 +747,72 @@ void main() {
     expect(controller.files.single.folderId, '');
     await controller.deleteFolder(folder.id);
     expect(controller.folders, isEmpty);
+  });
+
+  testWidgets('new vault unlocks with the pre-built collections in order', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    addTearDown(controller.dispose);
+    await controller.init();
+
+    expect(await controller.unlock('correct-secret'), isTrue);
+    expect(
+      controller.collections.map((c) => c.name).toList(),
+      ['Personal', 'Work', 'Finance', 'Learning', 'Development'],
+    );
+    expect(controller.currentCollection?.name, 'Personal');
+  });
+
+  testWidgets('existing vault with one empty collection gets the pre-built set on unlock', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final handle = await backend.unlock('vault', 'correct-secret');
+    final personal = await backend.createCollection(handle, 'Personal', 'lock', '#000000', 0);
+    await backend.lock(handle);
+
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    addTearDown(controller.dispose);
+    await controller.init();
+
+    expect(await controller.unlock('correct-secret'), isTrue);
+    expect(
+      controller.collections.map((c) => c.name).toList(),
+      ['Personal', 'Work', 'Finance', 'Learning', 'Development'],
+    );
+    expect(controller.currentCollection?.id, personal.id);
+  });
+
+  testWidgets('a collection without folders shows items at top level and keeps New folder available', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    addTearDown(controller.dispose);
+    await controller.init();
+    expect(await controller.unlock('correct-secret'), isTrue);
+    await controller.importFile('lease.pdf', 'application/pdf', Uint8List.fromList([1, 2, 3]));
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildJidarTheme(Brightness.light),
+      home: VaultShell(controller: controller),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(controller.folders, isEmpty);
+    expect(find.text('lease.pdf'), findsOneWidget);
+    expect(find.text('New folder'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'All'), findsNothing);
+    expect(find.text('No files yet'), findsNothing);
+    expect(find.textContaining('Create a collection'), findsNothing);
+
+    await tester.tap(find.text('New folder'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Receipts');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('folder-menu-Receipts')), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'All'), findsOneWidget);
+    expect(find.text('lease.pdf'), findsOneWidget);
   });
 }
 

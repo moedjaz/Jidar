@@ -268,12 +268,13 @@ class _VaultShellState extends State<VaultShell> {
       return const _EmptyState(
         icon: Icons.collections_bookmark_outlined,
         title: 'No collection selected',
-        hint: 'Create a collection to start adding files, notes and secrets.',
+        hint: '',
       );
     }
-    final files = _folderFilter.isEmpty
+    final activeFolder = c.folders.any((f) => f.id == _folderFilter) ? _folderFilter : '';
+    final files = activeFolder.isEmpty
         ? c.files
-        : c.files.where((f) => f.folderId == _folderFilter).toList();
+        : c.files.where((f) => f.folderId == activeFolder).toList();
 
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragging = true),
@@ -321,31 +322,33 @@ class _VaultShellState extends State<VaultShell> {
             Wrap(
               spacing: 8,
               children: [
-                ChoiceChip(
-                  label: const Text('All'),
-                  selected: _folderFilter.isEmpty,
-                  onSelected: (_) => setState(() => _folderFilter = ''),
-                ),
-                for (final folder in c.folders)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ChoiceChip(
-                        label: Text(folder.name),
-                        selected: _folderFilter == folder.id,
-                        onSelected: (_) => setState(() => _folderFilter = folder.id),
-                      ),
-                      PopupMenuButton<String>(
-                        key: Key('folder-menu-${folder.name}'),
-                        tooltip: 'Folder actions',
-                        onSelected: (action) => _folderAction(context, folder, action),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: 'rename', child: Text('Rename')),
-                          PopupMenuItem(value: 'delete', child: Text('Delete')),
-                        ],
-                      ),
-                    ],
+                if (c.folders.isNotEmpty) ...[
+                  ChoiceChip(
+                    label: const Text('All'),
+                    selected: activeFolder.isEmpty,
+                    onSelected: (_) => setState(() => _folderFilter = ''),
                   ),
+                  for (final folder in c.folders)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ChoiceChip(
+                          label: Text(folder.name),
+                          selected: activeFolder == folder.id,
+                          onSelected: (_) => setState(() => _folderFilter = folder.id),
+                        ),
+                        PopupMenuButton<String>(
+                          key: Key('folder-menu-${folder.name}'),
+                          tooltip: 'Folder actions',
+                          onSelected: (action) => _folderAction(context, folder, action),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'rename', child: Text('Rename')),
+                            PopupMenuItem(value: 'delete', child: Text('Delete')),
+                          ],
+                        ),
+                      ],
+                    ),
+                ],
                 ActionChip(
                   avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
                   label: const Text('New folder'),
@@ -1519,7 +1522,11 @@ class _VaultShellState extends State<VaultShell> {
     final theme = Theme.of(context);
     final collection = c.currentCollection;
     if (collection == null) {
-      return const Center(child: Text('Create a collection to start saving links.'));
+      return const _EmptyState(
+        icon: Icons.collections_bookmark_outlined,
+        title: 'No collection selected',
+        hint: '',
+      );
     }
     final links = _linkKindFilter.isEmpty
         ? c.links
@@ -3440,6 +3447,7 @@ class _Sidebar extends StatelessWidget {
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 200),
             child: ListView(
+              key: const Key('collection-list'),
               shrinkWrap: true,
               children: [
                 for (final collection in c.collections)
@@ -3870,15 +3878,17 @@ class _EmptyState extends StatelessWidget {
             Icon(icon, size: 48, color: muted),
             const SizedBox(height: 12),
             Text(title, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
-            const SizedBox(height: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Text(
-                hint,
-                style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-                textAlign: TextAlign.center,
+            if (hint.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Text(
+                  hint,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                  textAlign: TextAlign.center,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

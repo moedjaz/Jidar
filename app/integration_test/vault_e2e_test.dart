@@ -91,12 +91,12 @@ void main() {
     await tester.tap(find.byKey(const Key('finish-onboarding')));
     await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 180));
 
-    // Create a collection through the sidebar.
+    // Create a collection through the sidebar alongside the seeded defaults.
     await tester.tap(find.byKey(const Key('new-collection-button')));
     await pumpUntil(tester, find.byKey(const Key('collection-name-field')));
-    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Learning');
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Projects');
     await tester.tap(find.byKey(const Key('collection-save')));
-    await pumpUntil(tester, find.byKey(const Key('collection-Learning')));
+    await pumpUntil(tester, find.byKey(const Key('collection-Projects')));
 
     // Lock, then unlock again with the passphrase.
     await tester.tap(find.byTooltip('Lock vault'));
@@ -104,7 +104,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
     await tester.tap(find.byKey(const Key('unlock-button')));
     await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 120));
-    expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
+    expect(find.byKey(const Key('collection-Projects')), findsOneWidget);
 
     // The New folder dialog stores a folder and it appears in the Files view.
     await tester.tap(find.text('New folder'));
@@ -131,8 +131,11 @@ void main() {
     final backend = RustVaultBackend();
     final handle = await backend.unlock(vaultPath, passphrase);
     final collections = await backend.listCollections(handle);
-    expect(collections.length, 1);
-    final collection = collections.first;
+    expect(
+      collections.map((c) => c.name).toList(),
+      ['Personal', 'Work', 'Finance', 'Learning', 'Development', 'Projects'],
+    );
+    final collection = collections.firstWhere((c) => c.name == 'Projects');
 
     final folder = await backend.createFolder(handle, collection.id, '', 'Warranty');
     expect(folder.parentId, '');

@@ -10,6 +10,7 @@ import '../platform/android_bridge.dart';
 import '../platform/platform_bridge.dart';
 
 import '../backend.dart';
+import '../collection_seeds.dart';
 import '../models.dart';
 
 enum VaultSection { files, notes, documents, secrets, links, expiring, favourites, smart, recent, deleted, search, settings }
@@ -293,7 +294,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _afterUnlock() async {
     _onboarding = false;
     _section = VaultSection.files;
-    _collections = await backend.listCollections(_handle!);
+    _collections = await seedPrebuiltCollections(backend, _handle!);
     _current = _collections.isEmpty ? null : _collections.first;
     await _loadCurrent();
     _unlockedWithRecovery = await backend.sessionUnlockedWithRecovery(_handle!);
