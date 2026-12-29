@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jidar/appearance_store.dart';
 import 'package:jidar/fake_backend.dart';
@@ -204,6 +205,16 @@ List<MapEntry<String, Color?>> _themeColors(ThemeData theme) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('jidar/platform'), (call) async {
+      if (call.method == 'helloAvailable' || call.method == 'helloHasKey') return false;
+      if (call.method == 'setCaptureProtection') return false;
+      return null;
+    });
+  });
+
   group('Jidar palette', () {
     test('light scheme uses only white, gold and black', () {
       final theme = buildJidarTheme(Brightness.light);

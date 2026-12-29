@@ -267,6 +267,8 @@ void main() {
     await tester.tap(find.byKey(const Key('unlock-button')));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.byKey(const Key('section-documents')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('section-documents')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-document-button')));
@@ -307,6 +309,8 @@ void main() {
     await tester.tap(find.byKey(const Key('collection-save')));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.byKey(const Key('section-links')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('section-links')));
     await tester.pumpAndSettle();
     expect(find.text('No links saved yet.'), findsOneWidget);
