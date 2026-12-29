@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../platform/android_bridge.dart';
 import '../platform/platform_bridge.dart';
 
+import '../appearance_store.dart';
 import '../backend.dart';
 import '../collection_seeds.dart';
 import '../models.dart';
@@ -24,8 +25,9 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     required this.backend,
     required this.vaultPath,
     this.autoLockSeconds = 300,
-    this.appearance = ThemeMode.system,
-  }) {
+    ThemeMode? appearance,
+    this.appearanceStore,
+  }) : appearance = appearance ?? appearanceStore?.load() ?? ThemeMode.system {
     WidgetsBinding.instance.addObserver(this);
     PlatformBridge.ensureInitialized();
     PlatformBridge.onEvent = _onNativeEvent;
@@ -47,6 +49,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
 
   final VaultBackend backend;
   final String vaultPath;
+  final AppearanceStore? appearanceStore;
 
   bool _initializing = true;
   bool _hasVault = false;
@@ -230,7 +233,14 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
 
   void setAppearance(ThemeMode mode) {
     appearance = mode;
+    appearanceStore?.save(mode);
     notifyListeners();
+  }
+
+  /// Flips light and dark from the current resolved brightness. System mode
+  /// becomes the opposite explicit mode so one tap always changes the look.
+  void toggleAppearance(Brightness current) {
+    setAppearance(current == Brightness.dark ? ThemeMode.light : ThemeMode.dark);
   }
 
   void setAutoLockSeconds(int seconds) {
