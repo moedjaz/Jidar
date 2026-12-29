@@ -38,6 +38,16 @@ class FakeVaultBackend implements VaultBackend {
     _notes[path] = [];
     _folders[path] = [];
     _favourites[path] = [];
+    _settings[path] = {};
+    _tags.remove(path);
+    _noteTags.remove(path);
+    _secrets.remove(path);
+    _itemTags.remove(path);
+    _documents.remove(path);
+    _documentFiles.remove(path);
+    _links.remove(path);
+    _smartFolders.remove(path);
+    _biometricSecrets.remove(path);
     final phrase = 'abandon ability able about above absent absorb abstract absurd academy access accident '
         'account accuse achieve acid acoustic acquire across act action actor actress adapt';
     _recoveryPhrases[path] = phrase;
@@ -908,7 +918,7 @@ class FakeVaultBackend implements VaultBackend {
   }
 
   static final Map<String, List<VaultLink>> _links = {};
-  static final Map<String, String> _settings = {};
+  static final Map<String, Map<String, String>> _settings = {};
   static int _linkSeq = 1;
 
   String _linkId() => 'link${_linkSeq++}';
@@ -1124,11 +1134,11 @@ class FakeVaultBackend implements VaultBackend {
 
   @override
   Future<String> getSetting(int handle, String key, String defaultValue) async =>
-      _settings[key] ?? defaultValue;
+      _settings[_vault(handle)]?[key] ?? defaultValue;
 
   @override
   Future<void> setSetting(int handle, String key, String value) async {
-    _settings[key] = value;
+    _settings.putIfAbsent(_vault(handle), () => {})[key] = value;
   }
 
   static final Map<String, List<SmartFolder>> _smartFolders = {};
