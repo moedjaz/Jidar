@@ -126,6 +126,45 @@ void main() {
     expect(find.text('Learning'), findsWidgets);
   });
 
+  testWidgets('folder dialog creates, renames and deletes folders shown in the files view', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), 'correct-secret');
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('new-collection-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('collection-name-field')), 'Home');
+    await tester.tap(find.byKey(const Key('collection-save')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('New folder'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Receipts');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('folder-menu-Receipts')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('folder-menu-Receipts')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Bills');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('folder-menu-Bills')), findsOneWidget);
+    expect(find.byKey(const Key('folder-menu-Receipts')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('folder-menu-Bills')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('folder-menu-Bills')), findsNothing);
+  });
+
   testWidgets('note tags are created, attached and filter the notes list', (tester) async {
     final backend = FakeVaultBackend();
     await backend.createVault('vault', 'correct-secret');
@@ -680,6 +719,40 @@ void main() {
     expect(find.text('Ctrl+L'), findsOneWidget);
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('folders and favourites reload when a collection opens', (tester) async {
+    final backend = FakeVaultBackend();
+    await backend.createVault('vault', 'correct-secret');
+    final handle = await backend.unlock('vault', 'correct-secret');
+    final collection = await backend.createCollection(handle, 'Home', 'folder', '#3F6B5C', 0);
+    final folder = await backend.createFolder(handle, collection.id, '', 'Receipts');
+    final file = await backend.importFile(
+      handle,
+      collection.id,
+      'bill.pdf',
+      'application/pdf',
+      Uint8List.fromList([1, 2, 3]),
+    );
+    await backend.moveFile(handle, file.id, folder.id);
+    final note = await backend.createNote(handle, collection.id, 'Pinned', 'body');
+    await backend.addFavourite(handle, collection.id, 'note', note.id);
+    await backend.lock(handle);
+
+    final controller = VaultController(backend: backend, vaultPath: 'vault');
+    addTearDown(controller.dispose);
+    await controller.init();
+    expect(await controller.unlock('correct-secret'), isTrue);
+    expect(controller.folders.map((f) => f.name), ['Receipts']);
+    expect(controller.files.single.folderId, folder.id);
+    expect(await controller.isFavourite('note', note.id), isTrue);
+
+    await controller.renameFolder(folder.id, 'Bills');
+    expect(controller.folders.single.name, 'Bills');
+    await controller.moveFile(file.id, '');
+    expect(controller.files.single.folderId, '');
+    await controller.deleteFolder(folder.id);
+    expect(controller.folders, isEmpty);
   });
 }
 

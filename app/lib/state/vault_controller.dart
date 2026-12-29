@@ -451,6 +451,8 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
         .then((all) => all.where((f) => f.isDeleted).toList());
     _deletedNotes = await backend.listNotes(handle, collection.id, includeDeleted: true)
         .then((all) => all.where((n) => n.isDeleted).toList());
+    _folders = await backend.listFolders(handle, collection.id);
+    _favourites = await backend.listFavourites(handle, collection.id);
     _secrets = await backend.listSecrets(handle, collection.id);
     _deletedSecrets = await backend.listSecrets(handle, collection.id, includeDeleted: true).then((all) => all.where((s) => s.isDeleted).toList());
     _itemTags = await backend.listItemTags(handle, collection.id);

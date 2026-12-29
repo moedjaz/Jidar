@@ -22,6 +22,19 @@ Future<void> pumpUntil(
   throw TestFailure('Timed out waiting for $finder');
 }
 
+Future<void> pumpUntilGone(
+  WidgetTester tester,
+  Finder finder, {
+  Duration timeout = const Duration(seconds: 90),
+}) async {
+  final end = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (finder.evaluate().isEmpty) return;
+  }
+  throw TestFailure('Timed out waiting for $finder to disappear');
+}
+
 /// End-to-end test against the real Rust core on Windows.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -93,12 +106,51 @@ void main() {
     await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 120));
     expect(find.byKey(const Key('collection-Learning')), findsOneWidget);
 
-    // Files, notes, tags and backups directly through the bridge.
+    // The New folder dialog stores a folder and it appears in the Files view.
+    await tester.tap(find.text('New folder'));
+    await pumpUntil(tester, find.byKey(const Key('prompt-text-field')));
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Receipts');
+    await tester.tap(find.text('Save'));
+    await pumpUntil(tester, find.byKey(const Key('folder-menu-Receipts')));
+
+    await tester.tap(find.byKey(const Key('folder-menu-Receipts')));
+    await pumpUntil(tester, find.text('Rename'));
+    await tester.tap(find.text('Rename'));
+    await pumpUntil(tester, find.byKey(const Key('prompt-text-field')));
+    await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Bills');
+    await tester.tap(find.text('Save'));
+    await pumpUntil(tester, find.byKey(const Key('folder-menu-Bills')));
+    expect(find.byKey(const Key('folder-menu-Receipts')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('folder-menu-Bills')));
+    await pumpUntil(tester, find.text('Delete'));
+    await tester.tap(find.text('Delete'));
+    await pumpUntilGone(tester, find.byKey(const Key('folder-menu-Bills')));
+
+    // Files, folders, notes, tags and backups directly through the bridge.
     final backend = RustVaultBackend();
     final handle = await backend.unlock(vaultPath, passphrase);
     final collections = await backend.listCollections(handle);
     expect(collections.length, 1);
     final collection = collections.first;
+
+    final folder = await backend.createFolder(handle, collection.id, '', 'Warranty');
+    expect(folder.parentId, '');
+    expect(
+      (await backend.listFolders(handle, collection.id)).map((f) => f.name),
+      contains('Warranty'),
+    );
+    final temporary = await backend.createFolder(handle, collection.id, '', 'Temporary');
+    await backend.deleteFolder(handle, temporary.id);
+    expect(
+      (await backend.listFolders(handle, collection.id)).map((f) => f.id),
+      isNot(contains(temporary.id)),
+    );
+    await backend.renameFolder(handle, folder.id, 'Insurance');
+    expect(
+      (await backend.listFolders(handle, collection.id)).single.name,
+      'Insurance',
+    );
 
     final data = List<int>.generate(2 * 1024 * 1024 + 17, (i) => i % 251);
     final file = await backend.importFile(
@@ -111,6 +163,9 @@ void main() {
     final read = await backend.readFile(handle, file.id);
     expect(read.length, data.length);
     expect(read[12345], data[12345]);
+
+    await backend.moveFile(handle, file.id, folder.id);
+    expect((await backend.listFiles(handle, collection.id)).single.folderId, folder.id);
 
     final note = await backend.createNote(handle, collection.id, 'First note', 'secret body');
     final tag = await backend.createTag(handle, collection.id, 'urgent', '#C2453D');
@@ -189,8 +244,12 @@ void main() {
     await backend.lock(handle);
 
     final restoredHandle = await backend.unlock(restoredPath, passphrase);
+    final restoredFolders = await backend.listFolders(restoredHandle, collection.id);
+    expect(restoredFolders.single.id, folder.id);
+    expect(restoredFolders.single.name, 'Insurance');
     final restoredFiles = await backend.listFiles(restoredHandle, collection.id);
     expect(restoredFiles.single.name, 'payload.bin');
+    expect(restoredFiles.single.folderId, folder.id);
     final restoredBytes = await backend.readFile(restoredHandle, restoredFiles.single.id);
     expect(restoredBytes.length, data.length);
     final restoredNotes = await backend.listNotes(restoredHandle, collection.id);
