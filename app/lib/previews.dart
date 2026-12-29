@@ -279,12 +279,13 @@ Widget buildMarkdown(BuildContext context, String source) {
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: theme.colorScheme.outlineVariant),
         ),
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: SelectableText(
             code.join('\n'),
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+            style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: theme.colorScheme.onSurface),
           ),
         ),
       ));

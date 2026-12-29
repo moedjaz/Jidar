@@ -188,7 +188,9 @@ class _VaultShellState extends State<VaultShell> {
     ];
     await showModalBottomSheet<void>(
       context: context,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) {
+        final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+        return SafeArea(
         child: ListView(
           shrinkWrap: true,
           children: [
@@ -216,6 +218,16 @@ class _VaultShellState extends State<VaultShell> {
               ),
             const Divider(height: 1),
             ListTile(
+              key: const Key('mobile-theme-toggle'),
+              leading: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+              title: Text(isDark ? 'Switch to light mode' : 'Switch to dark mode'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                c.toggleAppearance(isDark ? Brightness.dark : Brightness.light);
+              },
+            ),
+            const Divider(height: 1),
+            ListTile(
               key: const Key('mobile-lock'),
               leading: const Icon(Icons.lock_outline),
               title: const Text('Lock vault'),
@@ -226,7 +238,8 @@ class _VaultShellState extends State<VaultShell> {
             ),
           ],
         ),
-      ),
+      );
+      },
     );
   }
 
@@ -612,15 +625,40 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _previewBody(BuildContext context, VaultFile file, Uint8List bytes) {
+    final theme = Theme.of(context);
     final kind = previewKindFor(file.name, file.mimeType);
-    const mono = TextStyle(fontFamily: 'monospace', fontSize: 12.5);
+    final mono = TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: theme.colorScheme.onSurface);
     switch (kind) {
       case PreviewKind.image:
         return Center(child: Image.memory(bytes, fit: BoxFit.contain));
       case PreviewKind.heic:
         return _heicPreview(bytes);
       case PreviewKind.pdf:
-        return PdfViewer.data(bytes, sourceName: file.name);
+        return PdfViewer.data(
+          bytes,
+          sourceName: file.name,
+          params: PdfViewerParams(
+            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+            matchTextColor: jidarGold.withValues(alpha: 0.35),
+            activeMatchTextColor: jidarGoldDark.withValues(alpha: 0.45),
+            pageDropShadow: BoxShadow(
+              color: jidarBlack.withValues(alpha: 0.28),
+              blurRadius: 6,
+              spreadRadius: 1,
+              offset: const Offset(0, 2),
+            ),
+            errorBannerBuilder: (context, error, stackTrace, documentRef) => Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Could not display this PDF: $error',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                ),
+              ),
+            ),
+          ),
+        );
       case PreviewKind.markdown:
         return SingleChildScrollView(
           padding: const EdgeInsets.all(12),
@@ -719,6 +757,7 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _tablePreview(BuildContext context, List<List<String>> rows) {
     if (rows.isEmpty) return _noPreview(Uint8List(0));
+    final theme = Theme.of(context);
     final width = rows.map((r) => r.length).fold<int>(0, (a, b) => a > b ? a : b);
     final header = rows.first;
     return SingleChildScrollView(
@@ -731,14 +770,14 @@ class _VaultShellState extends State<VaultShell> {
           dataRowMaxHeight: 40,
           columns: [
             for (var c = 0; c < width; c++)
-              DataColumn(label: Text(c < header.length ? header[c] : '', style: const TextStyle(fontWeight: FontWeight.bold))),
+              DataColumn(label: Text(c < header.length ? header[c] : '', style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface))),
           ],
           rows: [
             for (final row in rows.skip(1))
               DataRow(
                 cells: [
                   for (var c = 0; c < width; c++)
-                    DataCell(SelectableText(c < row.length ? row[c] : '')),
+                    DataCell(SelectableText(c < row.length ? row[c] : '', style: TextStyle(color: theme.colorScheme.onSurface))),
                 ],
               ),
           ],
@@ -1370,6 +1409,7 @@ class _VaultShellState extends State<VaultShell> {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(8),
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
       alignment: Alignment.center,
       child: Icon(_linkIcon(link.kind), size: expand ? 40 : 22),
@@ -2962,6 +3002,7 @@ class _VaultShellState extends State<VaultShell> {
           Text('Appearance', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           SegmentedButton<ThemeMode>(
+            key: const Key('appearance-control'),
             segments: const [
               ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
               ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode)),
@@ -3397,6 +3438,7 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final c = controller;
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
@@ -3493,6 +3535,14 @@ class _Sidebar extends StatelessWidget {
                 ],
               ),
             ),
+          ),
+          const Divider(height: 24),
+          ListTile(
+            key: const Key('quick-theme-toggle'),
+            dense: true,
+            leading: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 20),
+            title: Text(isDark ? 'Switch to light mode' : 'Switch to dark mode'),
+            onTap: () => controller.toggleAppearance(theme.brightness),
           ),
         ],
           ),
@@ -3867,7 +3917,7 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 48, color: muted),
+            Icon(icon, size: 48, color: theme.colorScheme.primary),
             const SizedBox(height: 12),
             Text(title, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
             const SizedBox(height: 6),
