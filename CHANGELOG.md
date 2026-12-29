@@ -4,6 +4,19 @@ All notable changes to Jidar are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] — 2026-12-29
+
+### Fixed
+
+- New folder, rename folder, delete folder, move file into/out of a folder and
+  the Favourites view now refresh in the UI. `VaultController._loadCurrent()`
+  reloads folders and favourites when a collection opens or after an item
+  changes; those reload calls had been dropped during earlier feature merges,
+  so folder changes were saved but never displayed.
+- Regression tests cover the bridge folder API (create, list, rename, move,
+  delete and reopen), the folder dialogs and reload wiring in Flutter, and the
+  real Rust core on Windows including backup/restore.
+
 ## [0.1.0] — 2026-12-27
 
 First packaged release. Windows and Android only; macOS and iOS are on hold.
