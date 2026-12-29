@@ -4,6 +4,22 @@ All notable changes to Jidar are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] — 2026-12-29
+
+### Added
+
+- White, gold and black light theme with a gold-aligned dark mode and a one-tap
+  light/dark toggle; the appearance choice is persisted and applied from the
+  first frame.
+- Pre-built collections Personal, Work, Finance, Learning and Development for
+  new vaults and existing default-empty vaults; removed the empty folder
+  scaffold and the "create a collection" copy.
+
+### Fixed
+
+- Folders and favourites reload after changes, so new, renamed, deleted and
+  moved folders and favourites refresh in the UI (the 0.1.1 fix).
+
 ## [0.1.1] — 2026-12-29
 
 ### Fixed
