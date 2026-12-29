@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'appearance_store.dart';
 import 'backend.dart';
 import 'rust_backend.dart';
 import 'screens/onboarding_screen.dart';
@@ -16,14 +17,21 @@ Future<void> main() async {
   await RustLib.init();
   final support = await getApplicationSupportDirectory();
   final vaultPath = '${support.path}${Platform.pathSeparator}vault';
-  runApp(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+  final appearance = FileAppearanceStore('${support.path}${Platform.pathSeparator}appearance');
+  runApp(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath, appearanceStore: appearance));
 }
 
 class JidarApp extends StatefulWidget {
-  const JidarApp({super.key, required this.backend, required this.vaultPath});
+  const JidarApp({
+    super.key,
+    required this.backend,
+    required this.vaultPath,
+    this.appearanceStore,
+  });
 
   final VaultBackend backend;
   final String vaultPath;
+  final AppearanceStore? appearanceStore;
 
   @override
   State<JidarApp> createState() => _JidarAppState();
@@ -35,7 +43,11 @@ class _JidarAppState extends State<JidarApp> {
   @override
   void initState() {
     super.initState();
-    _controller = VaultController(backend: widget.backend, vaultPath: widget.vaultPath);
+    _controller = VaultController(
+      backend: widget.backend,
+      vaultPath: widget.vaultPath,
+      appearanceStore: widget.appearanceStore,
+    );
     _controller.init();
   }
 
