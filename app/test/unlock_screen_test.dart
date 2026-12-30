@@ -47,7 +47,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(VaultShell), findsOneWidget);
-    expect(find.text('Collections'), findsOneWidget);
+    expect(find.text('CUSTOM COLLECTIONS'), findsOneWidget);
   });
 
   testWidgets('wrong passphrase shows the inline error and keeps the vault locked', (tester) async {
@@ -111,6 +111,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(VaultShell), findsOneWidget);
-    expect(find.text('Collections'), findsOneWidget);
+    expect(find.text('CUSTOM COLLECTIONS'), findsOneWidget);
   });
 }

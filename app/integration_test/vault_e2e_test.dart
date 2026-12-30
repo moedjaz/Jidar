@@ -38,20 +38,10 @@ Future<void> pumpUntilGone(
 }
 
 Future<void> revealCollection(WidgetTester tester, String name) async {
-  final list = find.byKey(const Key('collection-list'));
-  await pumpUntil(tester, list);
-  final scrollable = find.descendant(of: list, matching: find.byType(Scrollable));
   final target = find.byKey(Key('collection-$name'));
-  for (var i = 0; i < 60; i++) {
-    if (target.evaluate().isNotEmpty) {
-      await tester.ensureVisible(target);
-      await tester.pump();
-      return;
-    }
-    await tester.drag(scrollable, const Offset(0, -60));
-    await tester.pump(const Duration(milliseconds: 100));
-  }
-  throw TestFailure('Timed out revealing collection $name');
+  await pumpUntil(tester, target);
+  await tester.ensureVisible(target);
+  await tester.pump();
 }
 
 Uint8List _minimalPdf() {
@@ -134,9 +124,16 @@ void main() {
     }
     await tester.ensureVisible(find.byKey(const Key('finish-onboarding')));
     await tester.tap(find.byKey(const Key('finish-onboarding')));
-    await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 180));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 180));
+
+    // The restructured sidebar shows one hierarchy and no duplicate labels.
+    expect(find.text('Everything'), findsWidgets);
+    expect(find.text('Default Storage'), findsWidgets);
+    expect(find.text('Notes'), findsOneWidget);
+    expect(find.text('Files'), findsNothing);
 
     // Create a collection through the sidebar alongside the seeded defaults.
+    await tester.ensureVisible(find.byKey(const Key('new-collection-button')));
     await tester.tap(find.byKey(const Key('new-collection-button')));
     await pumpUntil(tester, find.byKey(const Key('collection-name-field')));
     await tester.enterText(find.byKey(const Key('collection-name-field')), 'Projects');
@@ -149,11 +146,15 @@ void main() {
     await pumpUntil(tester, find.text('Unlock your vault'));
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
     await tester.tap(find.byKey(const Key('unlock-button')));
-    await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 120));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
     await revealCollection(tester, 'Projects');
     expect(find.byKey(const Key('collection-Projects')), findsOneWidget);
 
-    // The New folder dialog stores a folder and it appears in the Files view.
+    // The New folder dialog stores a folder and it appears in the Documents view.
+    await tester.ensureVisible(find.byKey(const Key('section-documentFiles')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(const Key('section-documentFiles')));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('New folder'));
     await pumpUntil(tester, find.byKey(const Key('prompt-text-field')));
     await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Receipts');
@@ -326,6 +327,22 @@ void main() {
     final restoredLinks = await backend.listLinks(restoredHandle, collection.id);
     expect(restoredLinks.single.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     expect(restoredLinks.single.notes, 'watch later');
+
+    // Moving an item to another collection rewraps its key and updates listings.
+    final restoredCollections = await backend.listCollections(restoredHandle);
+    final personal = restoredCollections.firstWhere((c) => c.name == 'Personal');
+    await backend.moveItem(restoredHandle, 'file', restoredPayload.id, personal.id);
+    final remainingFiles = await backend.listFiles(restoredHandle, collection.id);
+    expect(remainingFiles.single.name, 'photo.png');
+    final movedFiles = await backend.listFiles(restoredHandle, personal.id);
+    expect(movedFiles.single.name, 'payload.bin');
+    expect((await backend.readFile(restoredHandle, movedFiles.single.id)).length, data.length);
+    await backend.moveItem(restoredHandle, 'note', restoredNotes.single.id, personal.id);
+    expect(await backend.listNotes(restoredHandle, collection.id), isEmpty);
+    expect((await backend.listNotes(restoredHandle, personal.id)).single.body, 'updated body');
+    await backend.moveItem(restoredHandle, 'link', restoredLinks.single.id, personal.id);
+    expect(await backend.listLinks(restoredHandle, collection.id), isEmpty);
+    expect((await backend.listLinks(restoredHandle, personal.id)).single.notes, 'watch later');
     await backend.lock(restoredHandle);
   });
 
@@ -348,7 +365,7 @@ void main() {
     await pumpUntil(tester, find.text('Unlock your vault'));
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
     await tester.tap(find.byKey(const Key('unlock-button')));
-    await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 120));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
 
     Future<void> go(String section) async {
       final finder = find.byKey(Key('section-$section'));

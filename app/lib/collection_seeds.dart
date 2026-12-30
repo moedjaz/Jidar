@@ -22,6 +22,45 @@ const List<SeedCollection> prebuiltCollections = [
 /// Vault setting recording that the pre-built collections have been seeded.
 const String prebuiltCollectionsMarker = 'prebuilt_collections_seeded';
 
+/// Vault setting recording which collection is the built-in Default Storage.
+const String defaultCollectionSetting = 'default_collection_id';
+
+/// Picks the built-in Default Storage collection: the saved choice, else the
+/// seeded "Personal" collection, else the first collection for earlier vaults.
+VaultCollection? pickDefaultCollection(List<VaultCollection> collections, String savedId) {
+  if (savedId.isNotEmpty) {
+    for (final collection in collections) {
+      if (collection.id == savedId) return collection;
+    }
+  }
+  for (final collection in collections) {
+    if (collection.name.trim().toLowerCase() == 'personal') return collection;
+  }
+  return collections.isEmpty ? null : collections.first;
+}
+
+/// Resolves and remembers the Default Storage collection for an existing or
+/// newly seeded vault without moving or duplicating any items.
+Future<VaultCollection?> resolveDefaultCollection(
+  VaultBackend backend,
+  int handle,
+  List<VaultCollection> collections,
+) async {
+  final savedId = await backend.getSetting(handle, defaultCollectionSetting, '');
+  final chosen = pickDefaultCollection(collections, savedId) ??
+      await backend.createCollection(
+        handle,
+        prebuiltCollections.first.name,
+        prebuiltCollections.first.icon,
+        prebuiltCollections.first.colour,
+        0,
+      );
+  if (chosen.id != savedId) {
+    await backend.setSetting(handle, defaultCollectionSetting, chosen.id);
+  }
+  return chosen;
+}
+
 /// Seeds the ready-made collections for a new vault, or runs the one-time
 /// migration for an existing vault whose only collection is the empty default.
 ///

@@ -137,6 +137,20 @@ class RustVaultBackend implements VaultBackend {
       rust.deleteCollection(handle: _h(handle), id: id);
 
   @override
+  Future<void> moveItem(
+    int handle,
+    String itemType,
+    String itemId,
+    String targetCollectionId,
+  ) =>
+      rust.moveItem(
+        handle: _h(handle),
+        itemType: itemType,
+        itemId: itemId,
+        targetCollectionId: targetCollectionId,
+      );
+
+  @override
   Future<List<VaultFile>> listFiles(
     int handle,
     String collectionId, {

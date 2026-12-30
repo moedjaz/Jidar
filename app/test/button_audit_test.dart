@@ -169,7 +169,7 @@ void main() {
       tester.widget<TextField>(find.byKey(const Key('note-title'))).controller!.text,
       'Work note',
     );
-    expect(tester.widget<ListTile>(find.byKey(const Key('section-notes'))).selected, isTrue);
+    expect(tester.widget<ListTile>(find.byKey(const Key('collection-Work'))).selected, isTrue);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('note-title')), findsNothing);
@@ -374,7 +374,7 @@ void main() {
 
     await tester.enterText(find.byKey(const Key('document-search')), 'zzz');
     await tester.pumpAndSettle();
-    expect(find.text('No documents yet.'), findsOneWidget);
+    expect(find.text('No IDs or cards yet.'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('new-document-button')));
     await tester.pumpAndSettle();
@@ -432,6 +432,7 @@ void main() {
     await tester.pumpWidget(JidarApp(backend: backend, vaultPath: 'vault'));
     await tester.pumpAndSettle();
     await unlock(tester);
+    await go(tester, VaultSection.documentFiles);
 
     await tester.tap(find.text('New folder'));
     await tester.pumpAndSettle();
@@ -444,7 +445,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('folder-menu-Receipts')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('new-collection-button')));
+    final addCollection = find.byKey(const Key('new-collection-button'));
+    await tester.ensureVisible(addCollection);
+    await tester.pumpAndSettle();
+    await tester.tap(addCollection);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('collection-save')));
     await tester.pumpAndSettle();
@@ -453,15 +457,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('collection-name-field')), 'Projects');
     await tester.tap(find.byKey(const Key('collection-save')));
     await tester.pumpAndSettle();
-    final collectionScroll = find.descendant(
-      of: find.byKey(const Key('collection-list')),
-      matching: find.byType(Scrollable),
-    );
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('collection-Projects')),
-      30,
-      scrollable: collectionScroll,
-    );
+    await tester.ensureVisible(find.byKey(const Key('collection-Projects')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('collection-Projects')), findsOneWidget);
 
@@ -482,11 +478,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('rename-collection-field')), 'Projects 2');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('collection-Projects 2')),
-      30,
-      scrollable: collectionScroll,
-    );
+    await tester.ensureVisible(find.byKey(const Key('collection-Projects 2')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('collection-Projects 2')), findsOneWidget);
   });

@@ -120,6 +120,23 @@ class FakeVaultBackend implements VaultBackend {
     return path;
   }
 
+  String? _collectionOfItem(String vault, String itemType, String itemId) {
+    switch (itemType) {
+      case 'file':
+        return (_files[vault] ?? []).where((f) => f.id == itemId).firstOrNull?.collectionId;
+      case 'note':
+        return (_notes[vault] ?? []).where((n) => n.id == itemId).firstOrNull?.collectionId;
+      case 'document':
+        return (_documents[vault] ?? []).where((d) => d.id == itemId).firstOrNull?.collectionId;
+      case 'secret':
+        return (_secrets[vault] ?? []).where((s) => s.id == itemId).firstOrNull?.collectionId;
+      case 'link':
+        return (_links[vault] ?? []).where((l) => l.id == itemId).firstOrNull?.collectionId;
+      default:
+        return null;
+    }
+  }
+
   @override
   Future<List<VaultCollection>> listCollections(int handle) async {
     final list = List<VaultCollection>.from(_collections[_vault(handle)] ?? []);
@@ -177,7 +194,144 @@ class FakeVaultBackend implements VaultBackend {
 
   @override
   Future<void> deleteCollection(int handle, String id) async {
-    _collections[_vault(handle)]!.removeWhere((c) => c.id == id);
+    final vault = _vault(handle);
+    _collections[vault]!.removeWhere((c) => c.id == id);
+    final fileIds = (_files[vault] ?? [])
+        .where((f) => f.collectionId == id)
+        .map((f) => f.id)
+        .toList();
+    _files[vault]?.removeWhere((f) => f.collectionId == id);
+    for (final fileId in fileIds) {
+      _blobs.remove(fileId);
+    }
+    _notes[vault]?.removeWhere((n) => n.collectionId == id);
+    _folders[vault]?.removeWhere((f) => f.collectionId == id);
+    _favourites[vault]?.removeWhere((f) => _collectionOfItem(vault, f.itemType, f.itemId) == null);
+    _tags[vault]?.removeWhere((t) => t.collectionId == id);
+    _secrets[vault]?.removeWhere((s) => s.collectionId == id);
+    _documents[vault]?.removeWhere((d) => d.collectionId == id);
+    _links[vault]?.removeWhere((l) => l.collectionId == id);
+    _smartFolders[vault]?.removeWhere((f) => f.collectionId == id);
+  }
+
+  @override
+  Future<void> moveItem(
+    int handle,
+    String itemType,
+    String itemId,
+    String targetCollectionId,
+  ) async {
+    final vault = _vault(handle);
+    if (!(_collections[vault] ?? []).any((c) => c.id == targetCollectionId)) {
+      throw StateError('not found');
+    }
+    switch (itemType) {
+      case 'file':
+        final list = _files[vault]!;
+        final i = list.indexWhere((f) => f.id == itemId);
+        if (i < 0) throw StateError('not found');
+        final f = list[i];
+        list[i] = VaultFile(
+          id: f.id,
+          collectionId: targetCollectionId,
+          folderId: '',
+          name: f.name,
+          mimeType: f.mimeType,
+          sizeBytes: f.sizeBytes,
+          chunkCount: f.chunkCount,
+          deletedAt: f.deletedAt,
+          createdAt: f.createdAt,
+          updatedAt: _now(),
+        );
+      case 'note':
+        final list = _notes[vault]!;
+        final i = list.indexWhere((n) => n.id == itemId);
+        if (i < 0) throw StateError('not found');
+        final n = list[i];
+        list[i] = VaultNote(
+          id: n.id,
+          collectionId: targetCollectionId,
+          title: n.title,
+          body: n.body,
+          deletedAt: n.deletedAt,
+          createdAt: n.createdAt,
+          updatedAt: _now(),
+        );
+      case 'document':
+        final list = _documents[vault]!;
+        final i = list.indexWhere((d) => d.id == itemId);
+        if (i < 0) throw StateError('not found');
+        final d = list[i];
+        list[i] = VaultDocument(
+          id: d.id,
+          collectionId: targetCollectionId,
+          folderId: '',
+          category: d.category,
+          title: d.title,
+          number: d.number,
+          issueDate: d.issueDate,
+          expiry: d.expiry,
+          notes: d.notes,
+          customFields: d.customFields,
+          fileIds: const [],
+          deletedAt: d.deletedAt,
+          createdAt: d.createdAt,
+          updatedAt: _now(),
+        );
+      case 'secret':
+        final list = _secrets[vault]!;
+        final i = list.indexWhere((s) => s.id == itemId);
+        if (i < 0) throw StateError('not found');
+        final s = list[i];
+        list[i] = VaultSecret(
+          id: s.id,
+          collectionId: targetCollectionId,
+          folderId: '',
+          kind: s.kind,
+          title: s.title,
+          username: s.username,
+          url: s.url,
+          notes: s.notes,
+          expiry: s.expiry,
+          deletedAt: s.deletedAt,
+          createdAt: s.createdAt,
+          updatedAt: _now(),
+        );
+      case 'link':
+        final list = _links[vault]!;
+        final i = list.indexWhere((l) => l.id == itemId);
+        if (i < 0) throw StateError('not found');
+        final l = list[i];
+        final duplicate = list.any(
+          (other) =>
+              other.id != itemId &&
+              other.collectionId == targetCollectionId &&
+              other.url == l.url &&
+              !other.isDeleted,
+        );
+        if (duplicate) throw StateError('already saved');
+        list[i] = VaultLink(
+          id: l.id,
+          collectionId: targetCollectionId,
+          folderId: '',
+          kind: l.kind,
+          url: l.url,
+          title: l.title,
+          description: l.description,
+          site: l.site,
+          durationSecs: l.durationSecs,
+          publishedAt: l.publishedAt,
+          playlist: l.playlist,
+          notes: l.notes,
+          status: l.status,
+          hasThumbnail: l.hasThumbnail,
+          deletedAt: l.deletedAt,
+          createdAt: l.createdAt,
+          updatedAt: _now(),
+        );
+      default:
+        throw StateError('not found');
+    }
   }
 
   @override
@@ -487,7 +641,10 @@ class FakeVaultBackend implements VaultBackend {
 
   @override
   Future<List<Favourite>> listFavourites(int handle, String collectionId) async {
-    return List<Favourite>.from(_favourites[_vault(handle)] ?? []);
+    final vault = _vault(handle);
+    return (_favourites[vault] ?? [])
+        .where((f) => _collectionOfItem(vault, f.itemType, f.itemId) == collectionId)
+        .toList();
   }
 
   static final Map<String, List<VaultTag>> _tags = {};
@@ -765,6 +922,22 @@ class FakeVaultBackend implements VaultBackend {
     final vault = _vault(handle);
     return (_documents[vault] ?? [])
         .where((d) => d.collectionId == collectionId && (includeDeleted || !d.isDeleted))
+        .map((d) => VaultDocument(
+              id: d.id,
+              collectionId: d.collectionId,
+              folderId: d.folderId,
+              category: d.category,
+              title: d.title,
+              number: d.number,
+              issueDate: d.issueDate,
+              expiry: d.expiry,
+              notes: d.notes,
+              customFields: d.customFields,
+              fileIds: List<String>.from(_documentFiles[d.id] ?? const []),
+              deletedAt: d.deletedAt,
+              createdAt: d.createdAt,
+              updatedAt: d.updatedAt,
+            ))
         .toList();
   }
 

@@ -190,6 +190,8 @@ impl Session {
         if changed == 0 {
             return Err(JidarError::NotFound(format!("collection {id}")));
         }
+        let _ = conn.execute("DELETE FROM favourites WHERE collection_id = ?1", params![id]);
+        let _ = conn.execute("DELETE FROM item_tags WHERE collection_id = ?1", params![id]);
         for table in [
             "fts_files",
             "fts_notes",

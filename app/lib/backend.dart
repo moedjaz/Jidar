@@ -35,6 +35,10 @@ abstract class VaultBackend
   Future<void> renameCollection(int handle, String id, String name);
   Future<void> deleteCollection(int handle, String id);
 
+  /// Moves one item (file, note, document, secret or link) into another
+  /// collection, re-wrapping file keys under the destination collection key.
+  Future<void> moveItem(int handle, String itemType, String itemId, String targetCollectionId);
+
   Future<List<VaultFile>> listFiles(int handle, String collectionId, {bool includeDeleted = false});
   Future<VaultFile> importFile(
     int handle,

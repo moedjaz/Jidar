@@ -8,7 +8,6 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `register`, `registry_lock`, `registry`, `session`, `throttled`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -127,6 +126,20 @@ Future<void> renameCollection({
 
 Future<void> deleteCollection({required BigInt handle, required String id}) =>
     RustLib.instance.api.crateApiDeleteCollection(handle: handle, id: id);
+
+/// Moves an item (file, note, document, secret or link) to another collection,
+/// re-wrapping file keys under the destination collection key.
+Future<void> moveItem({
+  required BigInt handle,
+  required String itemType,
+  required String itemId,
+  required String targetCollectionId,
+}) => RustLib.instance.api.crateApiMoveItem(
+  handle: handle,
+  itemType: itemType,
+  itemId: itemId,
+  targetCollectionId: targetCollectionId,
+);
 
 Future<List<BridgeFile>> listFiles({
   required BigInt handle,

@@ -10,6 +10,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../file_grid_card.dart';
+import '../file_kinds.dart';
 import '../file_thumbnails.dart';
 import '../models.dart';
 import '../platform/platform_bridge.dart';
@@ -18,6 +19,8 @@ import '../state/vault_controller.dart';
 import '../theme.dart';
 import '../version.dart';
 import '../widgets/brand.dart';
+
+enum _FileSectionKind { all, documents, photos, videos }
 
 class VaultShell extends StatefulWidget {
   const VaultShell({super.key, required this.controller, this.thumbnailGenerator});
@@ -33,6 +36,7 @@ class _VaultShellState extends State<VaultShell> {
   String _folderFilter = '';
   String _tagFilter = '';
   String _linkKindFilter = '';
+  String _collectionTypeFilter = '';
   bool _dragging = false;
   late final ThumbnailService _thumbnails;
   bool _helloBusy = false;
@@ -90,7 +94,7 @@ class _VaultShellState extends State<VaultShell> {
           title: const Text('Save shared link?'),
           content: Text(
             'Another app shared this link with Jidar:\n\n$url\n\n'
-            'Save it to “${c.currentCollection?.name ?? 'this collection'}”?',
+            'Save it to “${c.currentCollection == null ? 'this collection' : c.collectionDisplayName(c.currentCollection!)}”?',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Discard')),
@@ -117,6 +121,9 @@ class _VaultShellState extends State<VaultShell> {
         _maybeConfirmSharedLink(context);
         final theme = Theme.of(context);
         final narrow = MediaQuery.sizeOf(context).width < 720;
+        final targetLabel = c.currentCollection == null
+            ? 'this collection'
+            : c.collectionDisplayName(c.currentCollection!);
         final content = _dragging
             ? Padding(
                 padding: const EdgeInsets.all(jidarPagePadding),
@@ -135,7 +142,7 @@ class _VaultShellState extends State<VaultShell> {
                       Icon(Icons.file_download_outlined, size: 40, color: theme.colorScheme.primary),
                       const SizedBox(height: 12),
                       Text(
-                        'Drop files to import them into this collection',
+                        'Drop files to import them into $targetLabel',
                         style: theme.textTheme.titleMedium?.copyWith(
                           color: theme.colorScheme.onPrimaryContainer,
                         ),
@@ -198,10 +205,10 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _mobileScaffold(BuildContext context, Widget body) {
     const primary = [
-      VaultSection.files,
+      VaultSection.everything,
       VaultSection.notes,
-      VaultSection.documents,
       VaultSection.links,
+      VaultSection.search,
     ];
     final theme = Theme.of(context);
     final tokens = JidarTokens.of(context);
@@ -215,7 +222,7 @@ class _VaultShellState extends State<VaultShell> {
           color: theme.colorScheme.primary,
           itemBuilder: (_) => [
             for (final col in c.collections)
-              PopupMenuItem(value: col.id, child: Text(col.name)),
+              PopupMenuItem(value: col.id, child: Text(c.collectionDisplayName(col))),
           ],
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -223,7 +230,9 @@ class _VaultShellState extends State<VaultShell> {
               Icon(Icons.folder_outlined, size: 18, color: theme.colorScheme.primary),
               const SizedBox(width: 8),
               Text(
-                c.currentCollection?.name ?? 'Jidar',
+                c.currentCollection == null
+                    ? 'Jidar'
+                    : c.collectionDisplayName(c.currentCollection!),
                 style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
               ),
             ],
@@ -258,10 +267,10 @@ class _VaultShellState extends State<VaultShell> {
           selectedIndex: index < 0 ? 0 : index,
           onDestinationSelected: (i) => c.selectSection(primary[i]),
           destinations: const [
-            NavigationDestination(icon: Icon(Icons.folder_outlined), label: 'Files'),
+            NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Everything'),
             NavigationDestination(icon: Icon(Icons.sticky_note_2_outlined), label: 'Notes'),
-            NavigationDestination(icon: Icon(Icons.badge_outlined), label: 'Documents'),
             NavigationDestination(icon: Icon(Icons.link_outlined), label: 'Links'),
+            NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
           ],
         ),
       ),
@@ -270,13 +279,16 @@ class _VaultShellState extends State<VaultShell> {
 
   Future<void> _showMoreSheet(BuildContext context) async {
     const more = [
+      (VaultSection.documentFiles, Icons.description_outlined, 'Documents'),
+      (VaultSection.photos, Icons.photo_library_outlined, 'Photos'),
+      (VaultSection.videos, Icons.video_library_outlined, 'Videos'),
+      (VaultSection.recent, Icons.history, 'Recent'),
+      (VaultSection.documents, Icons.badge_outlined, 'IDs & Cards'),
       (VaultSection.secrets, Icons.key_outlined, 'Secrets'),
-      (VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
-      (VaultSection.smart, Icons.filter_alt_outlined, 'Smart folders'),
-      (VaultSection.recent, Icons.history, 'Recently added'),
+      (VaultSection.expiring, Icons.event_outlined, 'Reminders'),
       (VaultSection.favourites, Icons.star_outline, 'Favourites'),
-      (VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
-      (VaultSection.search, Icons.search, 'Search'),
+      (VaultSection.deleted, Icons.delete_outline, 'Trash'),
+      (VaultSection.smart, Icons.filter_alt_outlined, 'Smart folders'),
       (VaultSection.settings, Icons.settings_outlined, 'Settings'),
     ];
     await showModalBottomSheet<void>(
@@ -358,8 +370,16 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _sectionContent(BuildContext context) {
     switch (c.section) {
+      case VaultSection.everything:
+        return _everythingPage(context);
       case VaultSection.files:
-        return _filesPage(context);
+        return _fileSectionPage(context, _FileSectionKind.all);
+      case VaultSection.documentFiles:
+        return _fileSectionPage(context, _FileSectionKind.documents);
+      case VaultSection.photos:
+        return _fileSectionPage(context, _FileSectionKind.photos);
+      case VaultSection.videos:
+        return _fileSectionPage(context, _FileSectionKind.videos);
       case VaultSection.notes:
         return _notesPage(context);
       case VaultSection.secrets:
@@ -382,12 +402,70 @@ class _VaultShellState extends State<VaultShell> {
         return _searchPage(context);
       case VaultSection.settings:
         return _settingsPage(context);
+      case VaultSection.collection:
+        return _collectionPage(context);
     }
   }
 
   // ---------------------------------------------------------------- files
 
-  Widget _filesPage(BuildContext context) {
+  Widget _everythingPage(BuildContext context) {
+    final collection = c.currentCollection;
+    if (collection == null) {
+      return const _EmptyState(
+        icon: Icons.collections_bookmark_outlined,
+        title: 'No collection selected',
+        hint: '',
+      );
+    }
+    final tiles = <Widget>[
+      for (final file in c.files) _fileTile(context, file),
+      for (final note in c.notes) _noteTile(context, note),
+      for (final doc in c.documents) _documentTile(context, doc),
+      for (final secret in c.secrets) _secretTile(context, secret),
+      for (final link in c.links) _linkTile(context, link),
+    ];
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (detail) => _importDropped(context, detail, _FileSectionKind.all),
+      child: Padding(
+        padding: const EdgeInsets.all(jidarPagePadding),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _PageHeader(
+              title: 'Everything',
+              subtitle: 'All items in Default Storage',
+              actions: [
+                FilledButton.icon(
+                  key: const Key('import-button'),
+                  onPressed: () => _importFiles(context, _FileSectionKind.all),
+                  icon: const Icon(Icons.upload_file, size: 18),
+                  label: const Text('Import'),
+                ),
+              ],
+            ),
+            Expanded(
+              child: tiles.isEmpty
+                  ? const _EmptyState(
+                      icon: Icons.inventory_2_outlined,
+                      title: 'Default Storage is empty',
+                      hint: 'Import files or add notes, IDs, secrets and links in the sections on the left.',
+                    )
+                  : ListView.separated(
+                      itemCount: tiles.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, i) => tiles[i],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fileSectionPage(BuildContext context, _FileSectionKind kind) {
     final theme = Theme.of(context);
     final collection = c.currentCollection;
     if (collection == null) {
@@ -397,38 +475,50 @@ class _VaultShellState extends State<VaultShell> {
         hint: '',
       );
     }
-    final activeFolder = c.folders.any((f) => f.id == _folderFilter) ? _folderFilter : '';
-    final files = activeFolder.isEmpty
-        ? c.files
-        : c.files.where((f) => f.folderId == activeFolder).toList();
+    final title = switch (kind) {
+      _FileSectionKind.documents => 'Documents',
+      _FileSectionKind.photos => 'Photos',
+      _FileSectionKind.videos => 'Videos',
+      _FileSectionKind.all => 'All files',
+    };
+    final subtitle = switch (kind) {
+      _FileSectionKind.documents => 'Default Storage · PDFs, Office files and text documents',
+      _FileSectionKind.photos => 'Default Storage · image files',
+      _FileSectionKind.videos => 'Default Storage · video files',
+      _FileSectionKind.all => 'Default Storage · every file',
+    };
+    final importLabel = switch (kind) {
+      _FileSectionKind.photos => 'Import photos',
+      _FileSectionKind.videos => 'Import videos',
+      _FileSectionKind.documents => 'Import documents',
+      _FileSectionKind.all => 'Import',
+    };
+    final showFolders =
+        kind == _FileSectionKind.all || kind == _FileSectionKind.documents;
+    final activeFolder =
+        showFolders && c.folders.any((f) => f.id == _folderFilter) ? _folderFilter : '';
+    final files = c.files.where((f) {
+      if (activeFolder.isNotEmpty && f.folderId != activeFolder) return false;
+      return switch (kind) {
+        _FileSectionKind.all => true,
+        _FileSectionKind.documents => isDocumentFile(f),
+        _FileSectionKind.photos => isPhotoFile(f),
+        _FileSectionKind.videos => isVideoFile(f),
+      };
+    }).toList();
 
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragging = true),
       onDragExited: (_) => setState(() => _dragging = false),
-      onDragDone: (detail) async {
-        setState(() {
-          _dragging = false;
-          if (detail.files.isNotEmpty) _folderFilter = '';
-        });
-        for (final file in detail.files) {
-          try {
-            final bytes = await file.readAsBytes();
-            await c.importFile(file.name, _mimeFor(file.name), bytes);
-          } catch (e) {
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Could not import ${file.name}: ${c.friendlyError(e)}')),
-            );
-          }
-        }
-      },
+      onDragDone: (detail) => _importDropped(context, detail, kind),
       child: Padding(
         padding: const EdgeInsets.all(jidarPagePadding),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _PageHeader(
-              title: collection.name,
+              title: title,
+              subtitle: subtitle,
               actions: [
                 IconButton(
                   key: const Key('view-toggle'),
@@ -441,12 +531,306 @@ class _VaultShellState extends State<VaultShell> {
                 const SizedBox(width: 8),
                 FilledButton.icon(
                   key: const Key('import-button'),
-                  onPressed: () => _importFiles(context),
+                  onPressed: () => _importFiles(context, kind),
                   icon: const Icon(Icons.upload_file, size: 18),
-                  label: const Text('Import'),
+                  label: Text(importLabel),
                 ),
               ],
             ),
+            if (showFolders) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (c.folders.isNotEmpty) ...[
+                    ChoiceChip(
+                      label: const Text('All'),
+                      selected: activeFolder.isEmpty,
+                      onSelected: (_) => setState(() => _folderFilter = ''),
+                    ),
+                    for (final folder in c.folders)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ChoiceChip(
+                            label: Text(folder.name),
+                            selected: activeFolder == folder.id,
+                            onSelected: (_) => setState(() => _folderFilter = folder.id),
+                          ),
+                          PopupMenuButton<String>(
+                            key: Key('folder-menu-${folder.name}'),
+                            tooltip: 'Folder actions',
+                            icon: Icon(
+                              Icons.more_horiz,
+                              size: 18,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            onSelected: (action) => _folderAction(context, folder, action),
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 'rename', child: Text('Rename')),
+                              PopupMenuItem(value: 'delete', child: Text('Delete')),
+                            ],
+                          ),
+                        ],
+                      ),
+                  ],
+                  ActionChip(
+                    avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
+                    label: const Text('New folder'),
+                    onPressed: () => _createFolder(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: jidarSectionGap),
+            ],
+            Expanded(
+              child: files.isEmpty
+                  ? _EmptyState(
+                      icon: switch (kind) {
+                        _FileSectionKind.photos => Icons.photo_library_outlined,
+                        _FileSectionKind.videos => Icons.video_library_outlined,
+                        _FileSectionKind.documents => Icons.description_outlined,
+                        _FileSectionKind.all => Icons.folder_open_outlined,
+                      },
+                      title: switch (kind) {
+                        _FileSectionKind.photos => 'No photos yet.',
+                        _FileSectionKind.videos => 'No videos yet.',
+                        _FileSectionKind.documents => 'No documents yet.',
+                        _FileSectionKind.all => 'No files yet',
+                      },
+                      hint: switch (kind) {
+                        _FileSectionKind.photos =>
+                          'Import photos — they stay in Default Storage and appear here by file type.',
+                        _FileSectionKind.videos =>
+                          'Import videos — they stay in Default Storage and appear here by file type.',
+                        _FileSectionKind.documents =>
+                          'Import PDFs, Office files or text documents — they stay in Default Storage.',
+                        _FileSectionKind.all =>
+                          'Import files, or drag and drop them onto this window.',
+                      },
+                    )
+                  : c.viewMode == ItemViewMode.list
+                      ? ListView.separated(
+                          key: const Key('file-list'),
+                          itemCount: files.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (context, i) => _fileTile(context, files[i]),
+                        )
+                      : GridView.builder(
+                          key: const Key('file-grid'),
+                          padding: const EdgeInsets.only(bottom: 8),
+                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 236,
+                            childAspectRatio: 0.84,
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
+                          ),
+                          itemCount: files.length,
+                          itemBuilder: (context, i) => FileGridCard(
+                            key: ValueKey('file-card-${files[i].id}'),
+                            file: files[i],
+                            thumbnails: _thumbnails,
+                            onTap: () => _previewFile(context, files[i]),
+                          ),
+                        ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _noteTile(BuildContext context, VaultNote note) {
+    final theme = Theme.of(context);
+    final tagIds = c.tagsForNote(note.id);
+    final tagNames = {for (final t in c.tags) t.id: t.name};
+    final fav = c.favourites.any((f) => f.itemType == 'note' && f.itemId == note.id);
+    final title = note.title.isEmpty ? 'Untitled note' : note.title;
+    return ListTile(
+      key: Key('note-${note.id}'),
+      leading: const _IconBadge(icon: Icons.sticky_note_2_outlined),
+      title: Text(title),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _mutedText(theme, note.body, maxLines: 1),
+          if (tagIds.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: 6,
+                children: [
+                  for (final id in tagIds)
+                    if (tagNames.containsKey(id))
+                      Chip(
+                        label: Text(tagNames[id]!),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      onTap: () => _editNote(context, note),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: Key('note-favourite-${note.id}'),
+            tooltip: fav ? 'Remove favourite' : 'Add favourite',
+            icon: Icon(fav ? Icons.star : Icons.star_outline, size: 20),
+            onPressed: () => _guard(context, () => c.toggleFavourite('note', note.id)),
+          ),
+          PopupMenuButton<String>(
+            key: Key('note-menu-$title'),
+            tooltip: 'Note actions',
+            icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
+            onSelected: (action) async {
+              switch (action) {
+                case 'move':
+                  await _moveItemToCollection(context, 'note', note.id, title);
+                case 'delete':
+                  await c.deleteNote(note.id);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'move', child: Text('Move to collection…')),
+              PopupMenuItem(value: 'delete', child: Text('Delete')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _collectionPage(BuildContext context) {
+    final theme = Theme.of(context);
+    final collection = c.currentCollection;
+    if (collection == null) {
+      return const _EmptyState(
+        icon: Icons.collections_bookmark_outlined,
+        title: 'No collection selected',
+        hint: '',
+      );
+    }
+    final filter = _collectionTypeFilter;
+    final showFolders = filter.isEmpty || filter == 'file';
+    final activeFolder =
+        showFolders && c.folders.any((f) => f.id == _folderFilter) ? _folderFilter : '';
+    final tiles = <Widget>[];
+    if (activeFolder.isNotEmpty) {
+      for (final file in c.files.where((f) => f.folderId == activeFolder)) {
+        tiles.add(_fileTile(context, file));
+      }
+    } else {
+      if (filter.isEmpty || filter == 'file') {
+        for (final file in c.files) {
+          tiles.add(_fileTile(context, file));
+        }
+      }
+      if (filter.isEmpty || filter == 'note') {
+        for (final note in c.notes) {
+          tiles.add(_noteTile(context, note));
+        }
+      }
+      if (filter.isEmpty || filter == 'document') {
+        for (final doc in c.documents) {
+          tiles.add(_documentTile(context, doc));
+        }
+      }
+      if (filter.isEmpty || filter == 'secret') {
+        for (final secret in c.secrets) {
+          tiles.add(_secretTile(context, secret));
+        }
+      }
+      if (filter.isEmpty || filter == 'link') {
+        for (final link in c.links) {
+          tiles.add(_linkTile(context, link));
+        }
+      }
+    }
+    const typeFilters = [
+      ('', 'All'),
+      ('file', 'Files'),
+      ('note', 'Notes'),
+      ('document', 'IDs & Cards'),
+      ('secret', 'Secrets'),
+      ('link', 'Links'),
+    ];
+    return Padding(
+      padding: const EdgeInsets.all(jidarPagePadding),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _PageHeader(
+            title: collection.name,
+            subtitle: 'Custom collection',
+            actions: [
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: jidarColour(collection.colour),
+                child: Icon(
+                  jidarIcon(collection.icon),
+                  size: 19,
+                  color: onJidarColour(jidarColour(collection.colour)),
+                ),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                key: const Key('import-button'),
+                onPressed: () => _importFiles(context, _FileSectionKind.all),
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Import files'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('new-note-button'),
+                onPressed: () => c.createNote(),
+                icon: const Icon(Icons.add),
+                label: const Text('New note'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('new-document-button'),
+                onPressed: () => _editDocument(context, null),
+                icon: const Icon(Icons.badge_outlined),
+                label: const Text('New ID / card'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('new-secret-button'),
+                onPressed: () => _editSecret(context, null),
+                icon: const Icon(Icons.key_outlined),
+                label: const Text('New secret'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('add-link-button'),
+                onPressed: () => _addLink(context),
+                icon: const Icon(Icons.add_link),
+                label: const Text('Add link'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final entry in typeFilters)
+                ChoiceChip(
+                  key: Key('collection-filter-${entry.$1.isEmpty ? 'all' : entry.$1}'),
+                  label: Text(entry.$2),
+                  selected: filter == entry.$1,
+                  onSelected: (_) => setState(() => _collectionTypeFilter = entry.$1),
+                ),
+            ],
+          ),
+          if (showFolders) ...[
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -454,7 +838,7 @@ class _VaultShellState extends State<VaultShell> {
               children: [
                 if (c.folders.isNotEmpty) ...[
                   ChoiceChip(
-                    label: const Text('All'),
+                    label: const Text('All folders'),
                     selected: activeFolder.isEmpty,
                     onSelected: (_) => setState(() => _folderFilter = ''),
                   ),
@@ -491,41 +875,22 @@ class _VaultShellState extends State<VaultShell> {
                 ),
               ],
             ),
-            const SizedBox(height: jidarSectionGap),
-            Expanded(
-              child: files.isEmpty
-                  ? const _EmptyState(
-                      icon: Icons.folder_open_outlined,
-                      title: 'No files yet',
-                      hint: 'Import files, or drag and drop them onto this window.',
-                    )
-                  : c.viewMode == ItemViewMode.list
-                      ? ListView.separated(
-                          key: const Key('file-list'),
-                          itemCount: files.length,
-                          separatorBuilder: (_, _) => const Divider(height: 1),
-                          itemBuilder: (context, i) => _fileTile(context, files[i]),
-                        )
-                      : GridView.builder(
-                          key: const Key('file-grid'),
-                          padding: const EdgeInsets.only(bottom: 8),
-                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 236,
-                            childAspectRatio: 0.84,
-                            crossAxisSpacing: 14,
-                            mainAxisSpacing: 14,
-                          ),
-                          itemCount: files.length,
-                          itemBuilder: (context, i) => FileGridCard(
-                            key: ValueKey('file-card-${files[i].id}'),
-                            file: files[i],
-                            thumbnails: _thumbnails,
-                            onTap: () => _previewFile(context, files[i]),
-                          ),
-                        ),
-            ),
           ],
-        ),
+          const SizedBox(height: jidarSectionGap),
+          Expanded(
+            child: tiles.isEmpty
+                ? const _EmptyState(
+                    icon: Icons.folder_open_outlined,
+                    title: 'Nothing in this collection yet.',
+                    hint: 'Import files or add a note, ID, secret or link.',
+                  )
+                : ListView.separated(
+                    itemCount: tiles.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) => tiles[i],
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -562,10 +927,34 @@ class _VaultShellState extends State<VaultShell> {
         return 'image/heic';
       case 'heif':
         return 'image/heif';
+      case 'bmp':
+        return 'image/bmp';
       case 'mp4':
         return 'video/mp4';
       case 'mov':
         return 'video/quicktime';
+      case 'mkv':
+        return 'video/x-matroska';
+      case 'webm':
+        return 'video/webm';
+      case 'avi':
+        return 'video/x-msvideo';
+      case 'm4v':
+        return 'video/x-m4v';
+      case 'doc':
+        return 'application/msword';
+      case 'xls':
+        return 'application/vnd.ms-excel';
+      case 'ppt':
+        return 'application/vnd.ms-powerpoint';
+      case 'odt':
+        return 'application/vnd.oasis.opendocument.text';
+      case 'ods':
+        return 'application/vnd.oasis.opendocument.spreadsheet';
+      case 'odp':
+        return 'application/vnd.oasis.opendocument.presentation';
+      case 'rtf':
+        return 'application/rtf';
       default:
         return 'application/octet-stream';
     }
@@ -580,12 +969,28 @@ class _VaultShellState extends State<VaultShell> {
     }
   }
 
-  Future<void> _importFiles(BuildContext context) async {
+  List<XTypeGroup> _acceptedTypesFor(_FileSectionKind kind) {
+    switch (kind) {
+      case _FileSectionKind.documents:
+        final extensions = documentExtensions.toList()..sort();
+        return [XTypeGroup(label: 'Documents', extensions: extensions)];
+      case _FileSectionKind.photos:
+        final extensions = photoExtensions.toList()..sort();
+        return [XTypeGroup(label: 'Photos', extensions: extensions)];
+      case _FileSectionKind.videos:
+        final extensions = videoExtensions.toList()..sort();
+        return [XTypeGroup(label: 'Videos', extensions: extensions)];
+      case _FileSectionKind.all:
+        return const [XTypeGroup(label: 'All files')];
+    }
+  }
+
+  Future<void> _importFiles(BuildContext context, _FileSectionKind kind) async {
     List<XFile> picked;
     try {
-      picked = await _withPicker(() => openFiles(acceptedTypeGroups: const [
-            XTypeGroup(label: 'All files'),
-          ])) ??
+      picked = await _withPicker(() => openFiles(
+            acceptedTypeGroups: _acceptedTypesFor(kind),
+          )) ??
           const <XFile>[];
     } catch (e) {
       if (context.mounted) _toast(context, 'Could not open the file picker: ${c.friendlyError(e)}');
@@ -593,15 +998,101 @@ class _VaultShellState extends State<VaultShell> {
     }
     if (picked.isEmpty) return;
     if (mounted) setState(() => _folderFilter = '');
+    if (!context.mounted) return;
+    await _importPicked(context, picked, kind);
+  }
+
+  Future<void> _importPicked(
+    BuildContext context,
+    List<XFile> picked,
+    _FileSectionKind kind,
+  ) async {
     for (final file in picked) {
       try {
         final bytes = await file.readAsBytes();
-        await c.importFile(file.name, _mimeFor(file.name), bytes);
+        final mime = _mimeFor(file.name);
+        final imported = await c.importFile(file.name, mime, bytes);
+        if (!context.mounted) return;
+        if (imported != null && kind != _FileSectionKind.all) {
+          final actual = fileKindFor(file.name, mime);
+          final expected = switch (kind) {
+            _FileSectionKind.documents => VaultFileKind.document,
+            _FileSectionKind.photos => VaultFileKind.photo,
+            _FileSectionKind.videos => VaultFileKind.video,
+            _FileSectionKind.all => VaultFileKind.other,
+          };
+          if (actual != expected) {
+            final destination = switch (actual) {
+              VaultFileKind.photo => 'Photos',
+              VaultFileKind.video => 'Videos',
+              VaultFileKind.document => 'Documents',
+              VaultFileKind.other => 'Everything',
+            };
+            _toast(context, '${file.name} was saved to Default Storage and appears under $destination.');
+          }
+        }
       } catch (e) {
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Could not import ${file.name}: ${c.friendlyError(e)}')),
         );
+      }
+    }
+  }
+
+  Future<void> _importDropped(
+    BuildContext context,
+    DropDoneDetails detail,
+    _FileSectionKind kind,
+  ) async {
+    setState(() {
+      _dragging = false;
+      if (detail.files.isNotEmpty) _folderFilter = '';
+    });
+    await _importPicked(context, detail.files, kind);
+  }
+
+  Future<void> _moveItemToCollection(
+    BuildContext context,
+    String itemType,
+    String itemId,
+    String title,
+  ) async {
+    final currentId = c.currentCollection?.id;
+    final targets = <VaultCollection>[
+      if (c.defaultCollection != null && c.defaultCollection!.id != currentId)
+        c.defaultCollection!,
+      for (final col in c.customCollections)
+        if (col.id != currentId) col,
+    ];
+    if (targets.isEmpty) {
+      _toast(context, 'Create a custom collection first to move items between collections.');
+      return;
+    }
+    final targetId = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Move "$title" to…'),
+        children: [
+          for (final col in targets)
+            SimpleDialogOption(
+              key: Key(col.id == c.defaultCollection?.id
+                  ? 'move-to-default'
+                  : 'move-to-${col.name}'),
+              onPressed: () => Navigator.of(context).pop(col.id),
+              child: Text(c.collectionDisplayName(col)),
+            ),
+        ],
+      ),
+    );
+    if (targetId == null || !context.mounted) return;
+    final error = await c.moveItemToCollection(itemType, itemId, targetId);
+    if (error != null && context.mounted) {
+      _toast(context, error);
+    } else if (context.mounted) {
+      final target = c.collections.where((col) => col.id == targetId).firstOrNull;
+      if (target != null) {
+        _toast(context, 'Moved "$title" to ${c.collectionDisplayName(target)}.');
       }
     }
   }
@@ -635,7 +1126,7 @@ class _VaultShellState extends State<VaultShell> {
     final folderId = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: Text('Move "${file.name}"'),
+        title: Text('Move "${file.name}" to folder'),
         children: [
           SimpleDialogOption(
             key: const Key('move-to-root'),
@@ -667,12 +1158,15 @@ class _VaultShellState extends State<VaultShell> {
       ),
       onTap: () => _previewFile(context, file),
       trailing: PopupMenuButton<String>(
+        key: Key('file-menu-${file.name}'),
+        tooltip: 'File actions',
         icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
         onSelected: (action) => _fileAction(context, file, action),
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'preview', child: Text('Preview')),
           PopupMenuItem(value: 'rename', child: Text('Rename')),
-          PopupMenuItem(value: 'move', child: Text('Move to…')),
+          PopupMenuItem(value: 'move', child: Text('Move to folder…')),
+          PopupMenuItem(value: 'collection', child: Text('Move to collection…')),
           PopupMenuItem(value: 'export', child: Text('Export')),
           PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
           PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -707,6 +1201,9 @@ class _VaultShellState extends State<VaultShell> {
         break;
       case 'move':
         await _moveFileInto(context, file);
+        break;
+      case 'collection':
+        await _moveItemToCollection(context, 'file', file.id, file.name);
         break;
       case 'export':
         try {
@@ -978,12 +1475,10 @@ class _VaultShellState extends State<VaultShell> {
   // ---------------------------------------------------------------- notes
 
   Widget _notesPage(BuildContext context) {
-    final theme = Theme.of(context);
     final activeTag = c.tags.any((t) => t.id == _tagFilter) ? _tagFilter : '';
     final notes = activeTag.isEmpty
         ? c.notes
         : c.notes.where((n) => c.tagsForNote(n.id).contains(activeTag)).toList();
-    final tagNames = {for (final t in c.tags) t.id: t.name};
     return Padding(
       padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
@@ -1045,56 +1540,7 @@ class _VaultShellState extends State<VaultShell> {
                 : ListView.separated(
                     itemCount: notes.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, i) {
-                      final note = notes[i];
-                      final tagIds = c.tagsForNote(note.id);
-                      final fav = c.favourites
-                          .any((f) => f.itemType == 'note' && f.itemId == note.id);
-                      return ListTile(
-                        leading: const _IconBadge(icon: Icons.sticky_note_2_outlined),
-                        title: Text(note.title.isEmpty ? 'Untitled note' : note.title),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _mutedText(theme, note.body, maxLines: 1),
-                            if (tagIds.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Wrap(
-                                  spacing: 6,
-                                  children: [
-                                    for (final id in tagIds)
-                                      if (tagNames.containsKey(id))
-                                        Chip(
-                                          label: Text(tagNames[id]!),
-                                          visualDensity: VisualDensity.compact,
-                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                        onTap: () => _editNote(context, note),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              key: Key('note-favourite-${note.id}'),
-                              tooltip: fav ? 'Remove favourite' : 'Add favourite',
-                              icon: Icon(fav ? Icons.star : Icons.star_outline, size: 20),
-                              onPressed: () =>
-                                  _guard(context, () => c.toggleFavourite('note', note.id)),
-                            ),
-                            IconButton(
-                              tooltip: 'Delete',
-                              icon: const Icon(Icons.delete_outline, size: 20),
-                              onPressed: () => _guard(context, () => c.deleteNote(note.id)),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                    itemBuilder: (context, i) => _noteTile(context, notes[i]),
                   ),
           ),
         ],
@@ -1156,13 +1602,14 @@ class _VaultShellState extends State<VaultShell> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _PageHeader(
-            title: 'Documents',
+            title: 'IDs & Cards',
+            subtitle: 'Default Storage · document records and scans',
             actions: [
               FilledButton.icon(
                 key: const Key('new-document-button'),
                 onPressed: () => _editDocument(context, null),
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('New document'),
+                label: const Text('New ID / card'),
               ),
             ],
           ),
@@ -1180,8 +1627,8 @@ class _VaultShellState extends State<VaultShell> {
             child: docs.isEmpty
                 ? const _EmptyState(
                     icon: Icons.badge_outlined,
-                    title: 'No documents yet.',
-                    hint: 'Add a document to track its number, dates and attached scans.',
+                    title: 'No IDs or cards yet.',
+                    hint: 'Add a record to track its number, dates and attached scans.',
                   )
                 : ListView.separated(
                     itemCount: docs.length,
@@ -1236,6 +1683,7 @@ class _VaultShellState extends State<VaultShell> {
         onSelected: (action) => _documentAction(context, doc, action),
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'edit', child: Text('Edit')),
+          PopupMenuItem(value: 'move', child: Text('Move to collection…')),
           PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
           PopupMenuItem(value: 'delete', child: Text('Delete')),
         ],
@@ -1247,6 +1695,14 @@ class _VaultShellState extends State<VaultShell> {
     switch (action) {
       case 'edit':
         await _editDocument(context, doc);
+        break;
+      case 'move':
+        await _moveItemToCollection(
+          context,
+          'document',
+          doc.id,
+          doc.title.isEmpty ? 'Untitled document' : doc.title,
+        );
         break;
       case 'favourite':
         await _guard(context, () => c.toggleFavourite('document', doc.id));
@@ -1751,6 +2207,8 @@ class _VaultShellState extends State<VaultShell> {
               }
             case 'edit':
               await _editLink(context, link);
+            case 'move':
+              await _moveItemToCollection(context, 'link', link.id, link.displayTitle);
             case 'favourite':
               await c.toggleFavourite('link', link.id);
             case 'delete':
@@ -1765,6 +2223,7 @@ class _VaultShellState extends State<VaultShell> {
         const PopupMenuItem(value: 'copy', child: Text('Copy link')),
         const PopupMenuItem(value: 'refresh', child: Text('Refresh details')),
         const PopupMenuItem(value: 'edit', child: Text('Edit note and tags')),
+        const PopupMenuItem(value: 'move', child: Text('Move to collection…')),
         PopupMenuItem(value: 'favourite', child: Text(fav ? 'Remove favourite' : 'Favourite')),
         const PopupMenuItem(value: 'delete', child: Text('Delete')),
       ],
@@ -2135,9 +2594,9 @@ class _VaultShellState extends State<VaultShell> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _PageHeader(
-            title: 'Expiring soon',
-            subtitle: 'Documents and secrets expiring or overdue within 30 days.',
+          const _PageHeader(
+            title: 'Reminders',
+            subtitle: 'IDs, cards and secrets expiring or overdue within 30 days in Default Storage.',
           ),
           Expanded(
             child: items.isEmpty
@@ -2306,6 +2765,7 @@ class _VaultShellState extends State<VaultShell> {
           PopupMenuItem(value: 'copy-username', child: Text('Copy username')),
           PopupMenuItem(value: 'copy-url', child: Text('Copy URL')),
           PopupMenuItem(value: 'edit', child: Text('Edit')),
+          PopupMenuItem(value: 'move', child: Text('Move to collection…')),
           PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
           PopupMenuItem(value: 'delete', child: Text('Delete')),
         ],
@@ -2338,6 +2798,14 @@ class _VaultShellState extends State<VaultShell> {
         break;
       case 'edit':
         await _editSecret(context, secret);
+        break;
+      case 'move':
+        await _moveItemToCollection(
+          context,
+          'secret',
+          secret.id,
+          secret.title.isEmpty ? 'Untitled secret' : secret.title,
+        );
         break;
       case 'favourite':
         await _guard(context, () => c.toggleFavourite('secret', secret.id));
@@ -2708,12 +3176,15 @@ class _VaultShellState extends State<VaultShell> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _PageHeader(title: 'Recently deleted'),
+          const _PageHeader(
+            title: 'Trash',
+            subtitle: 'Recently deleted items wait here until you restore or purge them.',
+          ),
           Expanded(
             child: isEmpty
                 ? const _EmptyState(
                     icon: Icons.delete_outline,
-                    title: 'Recently deleted is empty.',
+                    title: 'Trash is empty.',
                     hint: 'Deleted items wait here until you restore or purge them.',
                   )
                 : ListView(
@@ -2849,7 +3320,11 @@ class _VaultShellState extends State<VaultShell> {
       key: Key('hit-${hit.itemType}-${hit.itemId}'),
       leading: _IconBadge(icon: _itemTypeIcon(hit.itemType)),
       title: Text(hit.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: _mutedText(theme, '${itemTypeLabel(hit.itemType)} · ${hit.collectionName}', maxLines: 1),
+      subtitle: _mutedText(
+        theme,
+        '${itemTypeLabel(hit.itemType)} · ${c.collectionLabel(hit.collectionId, hit.collectionName)}',
+        maxLines: 1,
+      ),
       onTap: onTap ?? () => _openHit(context, hit),
     );
   }
@@ -2944,7 +3419,7 @@ class _VaultShellState extends State<VaultShell> {
                   items: [
                     const DropdownMenuItem(value: '', child: Text('All collections')),
                     for (final col in c.collections)
-                      DropdownMenuItem(value: col.id, child: Text(col.name)),
+                      DropdownMenuItem(value: col.id, child: Text(c.collectionDisplayName(col))),
                   ],
                   onChanged: (v) => c.updateGlobalSearch(collectionId: v ?? ''),
                 ),
@@ -3132,14 +3607,16 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _recentPage(BuildContext context) {
+    final collectionId = c.currentCollection?.id;
+    final items = c.recentItems.where((h) => h.collectionId == collectionId).toList();
     return Padding(
       padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _PageHeader(
-            title: 'Recently added',
-            subtitle: 'The newest items across every collection.',
+            title: 'Recent',
+            subtitle: 'Recently added in Default Storage.',
             actions: [
               IconButton(
                 key: const Key('recent-refresh'),
@@ -3150,16 +3627,16 @@ class _VaultShellState extends State<VaultShell> {
             ],
           ),
           Expanded(
-            child: c.recentItems.isEmpty
+            child: items.isEmpty
                 ? const _EmptyState(
                     icon: Icons.history,
                     title: 'Nothing added yet.',
-                    hint: 'New files, notes, documents and links appear here first.',
+                    hint: 'New files, notes, IDs, secrets and links appear here first.',
                   )
                 : ListView.separated(
-                    itemCount: c.recentItems.length,
+                    itemCount: items.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, i) => _hitTile(context, c.recentItems[i]),
+                    itemBuilder: (context, i) => _hitTile(context, items[i]),
                   ),
           ),
         ],
@@ -3299,7 +3776,9 @@ class _VaultShellState extends State<VaultShell> {
           Card(
             child: ListTile(
               leading: const _IconBadge(icon: Icons.cloud_outlined),
-              title: Text('${formatBytes(usage.usedBytes)} stored in this collection'),
+              title: Text(
+                '${formatBytes(usage.usedBytes)} stored in ${c.currentCollection == null ? 'this collection' : c.collectionDisplayName(c.currentCollection!)}',
+              ),
               subtitle: _mutedText(
                 theme,
                 '${usage.fileCount} files · ${usage.noteCount} notes',
@@ -4038,11 +4517,24 @@ class _Sidebar extends StatelessWidget {
   final VaultController controller;
   final VoidCallback onLock;
 
+  TextStyle? _headingStyle(ThemeData theme) => theme.textTheme.labelSmall?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.8,
+        color: theme.colorScheme.onSurfaceVariant,
+      );
+
+  Widget _sectionHeading(BuildContext context, String label) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      child: Text(label, style: _headingStyle(theme)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = JidarTokens.of(context);
-    final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final c = controller;
     return Material(
@@ -4082,108 +4574,155 @@ class _Sidebar extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 6, 2),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Collections',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.9,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      key: const Key('new-collection-button'),
-                      tooltip: 'New collection',
-                      icon: const Icon(Icons.add, size: 20),
-                      onPressed: () => _createCollection(context),
-                    ),
-                  ],
-                ),
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 260),
-                child: ListView(
-                  key: const Key('collection-list'),
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  children: [
-                    for (final collection in c.collections)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 1),
-                        child: ListTile(
-                          key: Key('collection-${collection.name}'),
-                          dense: true,
-                          visualDensity: VisualDensity.compact,
-                          selected: c.currentCollection?.id == collection.id,
-                          leading: CircleAvatar(
-                            radius: 13,
-                            backgroundColor: jidarColour(collection.colour),
-                            child: Icon(
-                              jidarIcon(collection.icon),
-                              size: 14,
-                              color: onJidarColour(jidarColour(collection.colour)),
-                            ),
-                          ),
-                          title: Text(collection.name, overflow: TextOverflow.ellipsis),
-                          onTap: () async {
-                            try {
-                              await c.selectCollection(collection.id);
-                            } catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(c.friendlyError(e))),
-                                );
-                              }
-                            }
-                          },
-                          trailing: PopupMenuButton<String>(
-                            icon: Icon(
-                              Icons.more_horiz,
-                              size: 18,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            onSelected: (action) {
-                              if (action == 'rename') _renameCollection(context, collection);
-                            },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(value: 'rename', child: Text('Rename')),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Divider(height: 20, color: tokens.sidebarBorder),
-              ),
+              const SizedBox(height: 6),
               Expanded(
                 child: SingleChildScrollView(
                   padding: EdgeInsets.zero,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
-                      _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
-                      _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
-                      _navItem(context, VaultSection.documents, Icons.badge_outlined, 'Documents'),
-                      _navItem(context, VaultSection.links, Icons.link_outlined, 'Links'),
-                      _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
-                      _navItem(context, VaultSection.smart, Icons.filter_alt_outlined, 'Smart folders'),
-                      _navItem(context, VaultSection.recent, Icons.history, 'Recently added'),
+                      Padding(
+                        key: const Key('default-storage-heading'),
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                        child: Row(
+                          children: [
+                            Icon(Icons.storage_outlined, size: 15, color: theme.colorScheme.primary),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Default Storage',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: theme.colorScheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _sectionHeading(context, 'GENERAL'),
+                      _navItem(context, VaultSection.everything, Icons.inventory_2_outlined, 'Everything'),
                       _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
-                      _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
-                      _navItem(context, VaultSection.search, Icons.search, 'Search'),
-                      const SizedBox(height: 6),
-                      _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
+                      _sectionHeading(context, 'FILES'),
+                      _navItem(context, VaultSection.files, Icons.folder_outlined, 'All files'),
+                      _navItem(context, VaultSection.documentFiles, Icons.description_outlined, 'Documents'),
+                      _navItem(context, VaultSection.photos, Icons.photo_library_outlined, 'Photos'),
+                      _navItem(context, VaultSection.videos, Icons.video_library_outlined, 'Videos'),
+                      _navItem(context, VaultSection.recent, Icons.history, 'Recent'),
+                      _sectionHeading(context, 'VAULT DATA'),
+                      _navItem(context, VaultSection.documents, Icons.badge_outlined, 'IDs & Cards'),
+                      _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
+                      _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
+                      _navItem(context, VaultSection.links, Icons.link_outlined, 'Links'),
+                      _sectionHeading(context, 'KEEP AN EYE ON'),
+                      _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Reminders'),
+                      _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Trash'),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(0, 8, 0, 2),
+                        child: InkWell(
+                          key: const Key('section-smart'),
+                          onTap: () => c.selectSection(VaultSection.smart),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                            child: Row(
+                              children: [
+                                Expanded(child: Text('SMART FOLDERS', style: _headingStyle(theme))),
+                                Icon(
+                                  Icons.tune,
+                                  size: 15,
+                                  color: c.section == VaultSection.smart
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (c.smartFolders.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                          child: Text(
+                            'No smart folders yet',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      else
+                        for (final folder in c.smartFolders)
+                          ListTile(
+                            key: Key('sidebar-smart-folder-${folder.name}'),
+                            dense: true,
+                            selected: c.section == VaultSection.smart &&
+                                c.activeSmartFolderId == folder.id,
+                            leading: const Icon(Icons.filter_alt_outlined, size: 19),
+                            title: Text(folder.name, overflow: TextOverflow.ellipsis),
+                            onTap: () async {
+                              await c.selectSection(VaultSection.smart);
+                              await c.openSmartFolder(folder.id);
+                            },
+                          ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
+                        child: Row(
+                          children: [
+                            Expanded(child: Text('CUSTOM COLLECTIONS', style: _headingStyle(theme))),
+                            IconButton(
+                              key: const Key('new-collection-button'),
+                              tooltip: 'New collection',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.add, size: 18),
+                              onPressed: () => _createCollection(context),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (c.customCollections.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                          child: Text(
+                            'Create one to keep a group of items separate from Default Storage.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      else
+                        Column(
+                          key: const Key('collection-list'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final collection in c.customCollections)
+                              ListTile(
+                                key: Key('collection-${collection.name}'),
+                                dense: true,
+                                selected: c.section == VaultSection.collection &&
+                                    c.currentCollection?.id == collection.id,
+                                leading: CircleAvatar(
+                                  radius: 14,
+                                  backgroundColor: jidarColour(collection.colour),
+                                  child: Icon(
+                                    jidarIcon(collection.icon),
+                                    size: 15,
+                                    color: onJidarColour(jidarColour(collection.colour)),
+                                  ),
+                                ),
+                                title: Text(collection.name, overflow: TextOverflow.ellipsis),
+                                onTap: () => c.selectCollection(collection.id),
+                                trailing: PopupMenuButton<String>(
+                                  key: Key('collection-menu-${collection.name}'),
+                                  tooltip: 'Collection actions',
+                                  onSelected: (action) => _collectionAction(context, collection, action),
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(value: 'rename', child: Text('Rename')),
+                                    PopupMenuItem(value: 'recolour', child: Text('Recolour')),
+                                    PopupMenuItem(value: 'move-up', child: Text('Move up')),
+                                    PopupMenuItem(value: 'move-down', child: Text('Move down')),
+                                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
                     ],
                   ),
                 ),
@@ -4192,6 +4731,8 @@ class _Sidebar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Divider(height: 20, color: tokens.sidebarBorder),
               ),
+              _navItem(context, VaultSection.search, Icons.search, 'Search'),
+              _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 1),
                 child: ListTile(
@@ -4225,6 +4766,30 @@ class _Sidebar extends StatelessWidget {
         onTap: () => controller.selectSection(section),
       ),
     );
+  }
+
+  Future<void> _collectionAction(
+    BuildContext context,
+    VaultCollection collection,
+    String action,
+  ) async {
+    switch (action) {
+      case 'rename':
+        await _renameCollection(context, collection);
+        break;
+      case 'recolour':
+        await _recolourCollection(context, collection);
+        break;
+      case 'move-up':
+        await controller.moveCollection(collection.id, -1);
+        break;
+      case 'move-down':
+        await controller.moveCollection(collection.id, 1);
+        break;
+      case 'delete':
+        await _deleteCollection(context, collection);
+        break;
+    }
   }
 
   Future<void> _createCollection(BuildContext context) async {
@@ -4278,6 +4843,7 @@ class _Sidebar extends StatelessWidget {
                     children: [
                       for (final n in jidarIconNames)
                         ChoiceChip(
+                          key: Key('create-icon-$n'),
                           label: Icon(jidarIcon(n), size: 18),
                           selected: icon == n,
                           showCheckmark: false,
@@ -4289,14 +4855,15 @@ class _Sidebar extends StatelessWidget {
                   Wrap(
                     spacing: 6,
                     children: [
-                      for (final c in jidarColours)
+                      for (final palette in jidarColours)
                         GestureDetector(
-                          onTap: () => setState(() => colour = c),
+                          key: Key('create-colour-$palette'),
+                          onTap: () => setState(() => colour = palette),
                           child: CircleAvatar(
                             radius: 14,
-                            backgroundColor: jidarColour(c),
-                            child: colour == c
-                                ? Icon(Icons.check, size: 14, color: onJidarColour(jidarColour(c)))
+                            backgroundColor: jidarColour(palette),
+                            child: colour == palette
+                                ? Icon(Icons.check, size: 14, color: onJidarColour(jidarColour(palette)))
                                 : null,
                           ),
                         ),
@@ -4379,7 +4946,11 @@ class _Sidebar extends StatelessWidget {
                 onPressed: () => Navigator.of(dialogContext).pop(),
                 child: const Text('Cancel'),
               ),
-              FilledButton(onPressed: submit, child: const Text('Save')),
+              FilledButton(
+                key: const Key('rename-collection-save'),
+                onPressed: submit,
+                child: const Text('Save'),
+              ),
             ],
           );
         },
@@ -4394,6 +4965,96 @@ class _Sidebar extends StatelessWidget {
           SnackBar(content: Text(controller.friendlyError(e))),
         );
       }
+    }
+  }
+
+  Future<void> _recolourCollection(BuildContext context, VaultCollection collection) async {
+    String icon = collection.icon;
+    String colour = collection.colour;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text('Recolour ${collection.name}'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final n in jidarIconNames)
+                      ChoiceChip(
+                        key: Key('recolour-icon-$n'),
+                        label: Icon(jidarIcon(n), size: 18),
+                        selected: icon == n,
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => icon = n),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final c in jidarColours)
+                      GestureDetector(
+                        key: Key('recolour-colour-$c'),
+                        onTap: () => setState(() => colour = c),
+                        child: CircleAvatar(
+                          radius: 14,
+                          backgroundColor: jidarColour(c),
+                          child: colour == c
+                              ? Icon(Icons.check, size: 14, color: onJidarColour(jidarColour(c)))
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              key: const Key('recolour-save'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      await controller.recolourCollection(collection.id, icon, colour);
+    }
+  }
+
+  Future<void> _deleteCollection(BuildContext context, VaultCollection collection) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('delete-collection-dialog'),
+        title: Text('Delete “${collection.name}”?'),
+        content: Text(
+          'This permanently deletes “${collection.name}” and every item inside it. '
+          'Items in Default Storage are not affected. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('collection-delete-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.deleteCollection(collection.id);
     }
   }
 }

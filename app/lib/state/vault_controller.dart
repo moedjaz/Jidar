@@ -12,9 +12,28 @@ import '../platform/platform_bridge.dart';
 import '../appearance_store.dart';
 import '../backend.dart';
 import '../collection_seeds.dart';
+import '../file_kinds.dart';
 import '../models.dart';
 
-enum VaultSection { files, notes, documents, secrets, links, expiring, favourites, smart, recent, deleted, search, settings }
+enum VaultSection {
+  everything,
+  favourites,
+  documentFiles,
+  photos,
+  videos,
+  recent,
+  documents,
+  secrets,
+  notes,
+  links,
+  expiring,
+  deleted,
+  smart,
+  search,
+  settings,
+  files,
+  collection,
+}
 
 enum ItemViewMode { list, grid }
 
@@ -59,6 +78,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   bool _busy = false;
 
   List<VaultCollection> _collections = [];
+  String? _defaultCollectionId;
   VaultCollection? _current;
   List<VaultFile> _files = [];
   List<VaultNote> _notes = [];
@@ -114,7 +134,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     return handle;
   }
 
-  VaultSection _section = VaultSection.files;
+  VaultSection _section = VaultSection.everything;
   ItemViewMode _viewMode = ItemViewMode.list;
   ThemeMode appearance;
   int autoLockSeconds;
@@ -130,6 +150,18 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   bool get busy => _busy;
   List<VaultCollection> get collections => _collections;
   VaultCollection? get currentCollection => _current;
+  VaultCollection? get defaultCollection =>
+      _collections.where((c) => c.id == _defaultCollectionId).firstOrNull;
+  List<VaultCollection> get customCollections =>
+      _collections.where((c) => c.id != _defaultCollectionId).toList();
+  bool isDefaultCollection(String id) => id == _defaultCollectionId;
+  String collectionDisplayName(VaultCollection collection) =>
+      collection.id == _defaultCollectionId ? 'Default Storage' : collection.name;
+  String collectionLabel(String collectionId, [String? fallbackName]) {
+    if (collectionId == _defaultCollectionId) return 'Default Storage';
+    final match = _collections.where((c) => c.id == collectionId).firstOrNull;
+    return match?.name ?? fallbackName ?? '';
+  }
   List<VaultFile> get files => _files;
   List<VaultNote> get notes => _notes;
   List<VaultFile> get deletedFiles => _deletedFiles;
@@ -321,9 +353,16 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _afterUnlock() async {
     final handle = _requiredHandle();
     _onboarding = false;
-    _section = VaultSection.files;
+_section = VaultSection.everything;
     _collections = await seedPrebuiltCollections(backend, handle);
-    _current = _collections.isEmpty ? null : _collections.first;
+    var resolved = await resolveDefaultCollection(backend, handle, _collections);
+    _collections = await backend.listCollections(handle);
+    if (resolved != null) {
+      final resolvedId = resolved.id;
+      resolved = _collections.where((c) => c.id == resolvedId).firstOrNull ?? resolved;
+    }
+    _defaultCollectionId = resolved?.id;
+    _current = resolved ?? (_collections.isEmpty ? null : _collections.first);
     await _loadCurrent();
     _unlockedWithRecovery = await backend.sessionUnlockedWithRecovery(handle);
     if (Platform.isAndroid) {
@@ -409,6 +448,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     _unlockedWithRecovery = false;
     _handle = null;
     _current = null;
+    _defaultCollectionId = null;
     _collections = [];
     _files = [];
     _notes = [];
@@ -466,8 +506,16 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  void selectSection(VaultSection section) {
-    _section = section;
+  Future<void> selectSection(VaultSection section) async {
+    _section = section == VaultSection.collection ? VaultSection.everything : section;
+    final def = defaultCollection;
+    if (def != null && _current?.id != def.id) {
+      _current = def;
+      await _loadCurrent();
+    } else if (def == null && _current != null) {
+      _current = null;
+      await _loadCurrent();
+    }
     notifyListeners();
   }
 
@@ -477,7 +525,14 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> selectCollection(String id) async {
-    _current = _collections.firstWhere((c) => c.id == id);
+    final target = _collections.where((c) => c.id == id).firstOrNull;
+    if (target == null) return;
+    _current = target;
+    if (target.id == _defaultCollectionId) {
+      if (_section == VaultSection.collection) _section = VaultSection.everything;
+    } else {
+      _section = VaultSection.collection;
+    }
     await _loadCurrent();
     notifyListeners();
   }
@@ -486,7 +541,11 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     if (_handle == null) return;
     _collections = await backend.listCollections(_requiredHandle());
     if (_current != null) {
-      _current = _collections.where((c) => c.id == _current!.id).firstOrNull ?? (_collections.firstOrNull);
+      _current = _collections.where((c) => c.id == _current!.id).firstOrNull ??
+          defaultCollection ??
+          _collections.firstOrNull;
+    } else {
+      _current = defaultCollection ?? _collections.firstOrNull;
     }
     await _loadCurrent();
     notifyListeners();
@@ -547,7 +606,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       final fetchLinkMetadata =
           (await backend.getSetting(handle, 'fetch_link_metadata', 'true')) != 'false';
       final smartFolders = await backend.listSmartFolders(handle, collection.id);
-      final recentItems = await backend.recentItems(handle, 40);
+      final recentItems = await backend.recentItems(handle, 200);
       final tags = await backend.listTags(handle, collection.id);
       final noteTags = await backend.listNoteTags(handle, collection.id);
       final usage = await backend.storageUsage(handle, collection.id);
@@ -838,7 +897,12 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     if (handle == null) return;
     final created = await backend.createCollection(handle, name, icon, colour, _collections.length);
     _collections = [..._collections, created];
+    if (_defaultCollectionId == null) {
+      _defaultCollectionId = created.id;
+      await backend.setSetting(handle, defaultCollectionSetting, created.id);
+    }
     _current = created;
+    _section = VaultSection.collection;
     await _loadCurrent();
     notifyListeners();
   }
@@ -848,6 +912,82 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     if (handle == null) return;
     await backend.renameCollection(handle, id, name);
     await refresh();
+  }
+
+  Future<void> updateCollectionDetails(
+    String id, {
+    required String name,
+    required String icon,
+    required String colour,
+  }) async {
+    final handle = _handle;
+    if (handle == null) return;
+    final existing = _collections.where((c) => c.id == id).firstOrNull;
+    if (existing == null) return;
+    await backend.updateCollection(handle, id, name, icon, colour, existing.sortOrder);
+    await refresh();
+  }
+
+  Future<void> recolourCollection(String id, String icon, String colour) async {
+    final existing = _collections.where((c) => c.id == id).firstOrNull;
+    if (existing == null) return;
+    await updateCollectionDetails(id, name: existing.name, icon: icon, colour: colour);
+  }
+
+  Future<void> moveCollection(String id, int delta) async {
+    final handle = _handle;
+    if (handle == null || delta == 0) return;
+    final custom = List<VaultCollection>.from(customCollections);
+    custom.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    final index = custom.indexWhere((c) => c.id == id);
+    final target = index + delta;
+    if (index < 0 || target < 0 || target >= custom.length) return;
+    final moved = custom.removeAt(index);
+    custom.insert(target, moved);
+    final base = (defaultCollection?.sortOrder ?? -1) + 1;
+    for (var i = 0; i < custom.length; i++) {
+      final collection = custom[i];
+      final order = base + i;
+      if (collection.sortOrder != order) {
+        await backend.updateCollection(
+          handle,
+          collection.id,
+          collection.name,
+          collection.icon,
+          collection.colour,
+          order,
+        );
+      }
+    }
+    await refresh();
+  }
+
+  Future<void> deleteCollection(String id) async {
+    final handle = _handle;
+    if (handle == null || id == _defaultCollectionId) return;
+    await backend.deleteCollection(handle, id);
+    if (_current?.id == id) {
+      _current = null;
+      _section = VaultSection.everything;
+    }
+    await refresh();
+  }
+
+  Future<String?> moveItemToCollection(
+    String itemType,
+    String itemId,
+    String targetCollectionId,
+  ) async {
+    final handle = _handle;
+    if (handle == null) return null;
+    try {
+      await backend.moveItem(handle, itemType, itemId, targetCollectionId);
+      await _loadCurrent();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return friendlyError(e);
+    }
   }
 
   Future<VaultFile?> importFile(String name, String mimeType, Uint8List data) async {
@@ -1363,7 +1503,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> loadRecent() async {
     final handle = _handle;
     if (handle == null) return;
-    _recentItems = await backend.recentItems(handle, 40);
+    _recentItems = await backend.recentItems(handle, 200);
     notifyListeners();
   }
 
@@ -1428,14 +1568,23 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       _current = target;
       await _loadCurrent();
     }
-    _section = switch (hit.itemType) {
-      'note' => VaultSection.notes,
-      'file' => VaultSection.files,
-      'document' => VaultSection.documents,
-      'secret' => VaultSection.secrets,
-      'link' => VaultSection.links,
-      _ => _section,
-    };
+    if (target != null && target.id != _defaultCollectionId) {
+      _section = VaultSection.collection;
+    } else {
+      _section = switch (hit.itemType) {
+        'note' => VaultSection.notes,
+        'file' => switch (fileKindFor(hit.title, '')) {
+            VaultFileKind.photo => VaultSection.photos,
+            VaultFileKind.video => VaultSection.videos,
+            VaultFileKind.document => VaultSection.documentFiles,
+            VaultFileKind.other => VaultSection.files,
+          },
+        'document' => VaultSection.documents,
+        'secret' => VaultSection.secrets,
+        'link' => VaultSection.links,
+        _ => _section,
+      };
+    }
     notifyListeners();
   }
 
