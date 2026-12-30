@@ -39,6 +39,8 @@ class JidarApp extends StatefulWidget {
 
 class _JidarAppState extends State<JidarApp> {
   late final VaultController _controller;
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  bool _wasUnlocked = false;
 
   @override
   void initState() {
@@ -48,11 +50,22 @@ class _JidarAppState extends State<JidarApp> {
       vaultPath: widget.vaultPath,
       appearanceStore: widget.appearanceStore,
     );
+    _controller.addListener(_onControllerChanged);
     _controller.init();
+  }
+
+  void _onControllerChanged() {
+    final unlocked = _controller.unlocked;
+    if (_wasUnlocked && !unlocked) {
+      // Any dialog or sheet opened from the shell must not survive a lock.
+      _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    }
+    _wasUnlocked = unlocked;
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_onControllerChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -65,14 +78,16 @@ class _JidarAppState extends State<JidarApp> {
         return MaterialApp(
           title: 'Jidar',
           debugShowCheckedModeBanner: false,
+          navigatorKey: _navigatorKey,
           theme: buildJidarTheme(Brightness.light),
           darkTheme: buildJidarTheme(Brightness.dark),
           themeMode: _controller.appearance,
-          home: Listener(
+          builder: (context, child) => Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: (_) => _controller.touch(),
-            child: _home(),
+            child: child ?? const SizedBox.shrink(),
           ),
+          home: _home(),
         );
       },
     );

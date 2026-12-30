@@ -802,6 +802,190 @@ fn file_thumbnails_are_encrypted_in_the_vault_blob_store() {
 }
 
 #[test]
+fn api_links_lifecycle_privacy_and_persistence() {
+    const PASS: &str = "correct horse battery staple";
+    let dir = temp_dir("api-links");
+    let path = dir.join("vault");
+    let path = path.to_string_lossy().into_owned();
+    Vault::create(&path, PASS, Some(KdfParams::fast_for_tests())).unwrap();
+    let handle = api::unlock_vault(path.clone(), PASS.to_string()).unwrap();
+    let collection = api::create_collection(
+        handle,
+        "Personal".into(),
+        "lock".into(),
+        "#3F6B5C".into(),
+        0,
+    )
+    .unwrap();
+
+    // Privacy setting is stored before any link can be fetched.
+    api::set_setting(
+        handle,
+        "fetch_link_metadata".into(),
+        "false".into(),
+    )
+    .unwrap();
+    assert_eq!(
+        api::get_setting(handle, "fetch_link_metadata".into(), "true".into()).unwrap(),
+        "false"
+    );
+
+    let video = api::add_link(
+        handle,
+        collection.id.clone(),
+        String::new(),
+        "https://youtu.be/dQw4w9WgXcQ?si=share".into(),
+        "watch later".into(),
+    )
+    .unwrap();
+    assert_eq!(video.kind, "youtube_video");
+    assert_eq!(video.url, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    assert_eq!(video.status, "pending");
+    assert!(!video.has_thumbnail);
+    assert_eq!(video.notes, "watch later");
+
+    let duplicate = api::add_link(
+        handle,
+        collection.id.clone(),
+        String::new(),
+        "https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1".into(),
+        String::new(),
+    );
+    assert!(duplicate.is_err());
+
+    let page = api::add_link(
+        handle,
+        collection.id.clone(),
+        String::new(),
+        "HTTPS://Example.com/guide/?utm_source=x#top".into(),
+        String::new(),
+    )
+    .unwrap();
+    assert_eq!(page.kind, "web_page");
+    assert_eq!(page.url, "https://example.com/guide");
+
+    let updated = api::update_link(
+        handle,
+        page.id.clone(),
+        String::new(),
+        "Jidar guide".into(),
+        "read later".into(),
+    )
+    .unwrap();
+    assert_eq!(updated.title, "Jidar guide");
+    assert_eq!(updated.notes, "read later");
+
+    let tag = api::create_tag(
+        handle,
+        collection.id.clone(),
+        "watch".into(),
+        "#3F6B5C".into(),
+    )
+    .unwrap();
+    api::add_item_tag(
+        handle,
+        "link".into(),
+        page.id.clone(),
+        tag.id.clone(),
+    )
+    .unwrap();
+    let pairs = api::list_item_tags(handle, collection.id.clone()).unwrap();
+    assert!(pairs
+        .iter()
+        .any(|t| t.item_type == "link" && t.item_id == page.id && t.tag_id == tag.id));
+
+    api::add_favourite(
+        handle,
+        collection.id.clone(),
+        "link".into(),
+        page.id.clone(),
+    )
+    .unwrap();
+    let favourites = api::list_favourites(handle, collection.id.clone()).unwrap();
+    assert!(favourites
+        .iter()
+        .any(|f| f.item_type == "link" && f.item_id == page.id));
+
+    let hits = api::search_global(
+        handle,
+        "Jidar guide".into(),
+        vec!["link".into()],
+        vec![collection.id.clone()],
+        vec![],
+        0,
+        0,
+        false,
+    )
+    .unwrap();
+    assert!(hits
+        .iter()
+        .any(|h| h.item_type == "link" && h.item_id == page.id));
+
+    // With fetching disabled, enrichment fails before any network request.
+    let blocked = api::enrich_link(handle, page.id.clone());
+    assert!(blocked.is_err());
+    assert!(blocked
+        .unwrap_err()
+        .contains("metadata fetching is disabled"));
+    let listed = api::list_links(handle, collection.id.clone(), false).unwrap();
+    assert_eq!(
+        listed.iter().find(|l| l.id == page.id).unwrap().status,
+        "pending"
+    );
+
+    // With fetching enabled, a missing link still fails before fetching.
+    api::set_setting(
+        handle,
+        "fetch_link_metadata".into(),
+        "true".into(),
+    )
+    .unwrap();
+    assert!(api::enrich_link(handle, "missing-link".into()).is_err());
+
+    let thumbnail = api::link_thumbnail(handle, page.id.clone());
+    assert!(thumbnail.is_err());
+    assert!(thumbnail.unwrap_err().contains("thumbnail"));
+
+    api::delete_link(handle, video.id.clone()).unwrap();
+    assert!(api::list_links(handle, collection.id.clone(), false)
+        .unwrap()
+        .iter()
+        .all(|l| l.id != video.id));
+    assert!(api::list_links(handle, collection.id.clone(), true)
+        .unwrap()
+        .iter()
+        .any(|l| l.id == video.id && l.deleted_at > 0));
+    api::restore_link(handle, video.id.clone()).unwrap();
+    assert!(api::list_links(handle, collection.id.clone(), false)
+        .unwrap()
+        .iter()
+        .any(|l| l.id == video.id));
+
+    api::delete_link(handle, page.id.clone()).unwrap();
+    api::purge_link(handle, page.id.clone()).unwrap();
+    assert!(api::list_links(handle, collection.id.clone(), true)
+        .unwrap()
+        .iter()
+        .all(|l| l.id != page.id));
+
+    api::lock_vault(handle).unwrap();
+    let reopened = api::unlock_vault(path, PASS.to_string()).unwrap();
+    let links = api::list_links(reopened, collection.id.clone(), false).unwrap();
+    assert!(links
+        .iter()
+        .any(|l| l.id == video.id && l.notes == "watch later"));
+    assert_eq!(
+        api::get_setting(reopened, "fetch_link_metadata".into(), "true".into()).unwrap(),
+        "true"
+    );
+    assert!(api::list_tags(reopened, collection.id.clone())
+        .unwrap()
+        .iter()
+        .any(|t| t.id == tag.id));
+    api::lock_vault(reopened).unwrap();
+}
+
+#[test]
 fn biometric_wrap_enroll_unlock_and_disable() {
     let (vault, _phrase, _dir) = create_vault("biometric");
     let mut session = vault.unlock("correct horse battery staple").unwrap();
