@@ -170,6 +170,26 @@ Future<Uint8List> readFileRange({
 Future<void> verifyFile({required BigInt handle, required String fileId}) =>
     RustLib.instance.api.crateApiVerifyFile(handle: handle, fileId: fileId);
 
+/// Stores an encrypted display thumbnail for a file in the vault blob store.
+Future<void> setFileThumbnail({
+  required BigInt handle,
+  required String fileId,
+  required List<int> data,
+}) => RustLib.instance.api.crateApiSetFileThumbnail(
+  handle: handle,
+  fileId: fileId,
+  data: data,
+);
+
+/// Returns the decrypted display thumbnail for a file, or `None` when absent.
+Future<Uint8List?> readFileThumbnail({
+  required BigInt handle,
+  required String fileId,
+}) => RustLib.instance.api.crateApiReadFileThumbnail(
+  handle: handle,
+  fileId: fileId,
+);
+
 Future<void> renameFile({
   required BigInt handle,
   required String fileId,

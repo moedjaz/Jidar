@@ -21,6 +21,7 @@ class FakeVaultBackend implements VaultBackend {
   final Map<String, List<VaultNote>> _notes = {};
   final Map<String, List<VaultFolder>> _folders = {};
   final Map<String, Uint8List> _blobs = {};
+  final Map<String, Uint8List> _fileThumbnails = {};
   final Map<String, List<Favourite>> _favourites = {};
   int _nextId = 1;
 
@@ -38,6 +39,7 @@ class FakeVaultBackend implements VaultBackend {
     _notes[path] = [];
     _folders[path] = [];
     _favourites[path] = [];
+    _fileThumbnails.clear();
     _settings[path] = {};
     _tags.remove(path);
     _noteTags.remove(path);
@@ -317,6 +319,22 @@ class FakeVaultBackend implements VaultBackend {
   Future<void> purgeFile(int handle, String fileId) async {
     _files[_vault(handle)]!.removeWhere((f) => f.id == fileId);
     _blobs.remove(fileId);
+    _fileThumbnails.remove(fileId);
+  }
+
+  @override
+  Future<Uint8List?> readFileThumbnail(int handle, String fileId) async {
+    _vault(handle);
+    final bytes = _fileThumbnails[fileId];
+    return bytes == null ? null : Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<void> setFileThumbnail(int handle, String fileId, Uint8List data) async {
+    final vault = _vault(handle);
+    final exists = (_files[vault] ?? const <VaultFile>[]).any((f) => f.id == fileId);
+    if (!exists) throw StateError('not found');
+    _fileThumbnails[fileId] = Uint8List.fromList(data);
   }
 
   @override

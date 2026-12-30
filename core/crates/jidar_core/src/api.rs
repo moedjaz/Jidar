@@ -401,6 +401,16 @@ pub fn verify_file(handle: u64, file_id: String) -> Result<(), String> {
     with_session(handle, |s| s.verify_file(&file_id))
 }
 
+/// Stores an encrypted display thumbnail for a file in the vault blob store.
+pub fn set_file_thumbnail(handle: u64, file_id: String, data: Vec<u8>) -> Result<(), String> {
+    with_session(handle, |s| s.set_file_thumbnail(&file_id, &data))
+}
+
+/// Returns the decrypted display thumbnail for a file, or `None` when absent.
+pub fn read_file_thumbnail(handle: u64, file_id: String) -> Result<Option<Vec<u8>>, String> {
+    with_session(handle, |s| s.read_file_thumbnail(&file_id))
+}
+
 pub fn rename_file(handle: u64, file_id: String, new_name: String) -> Result<(), String> {
     with_session(handle, |s| s.rename_file(&file_id, &new_name))
 }

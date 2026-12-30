@@ -180,6 +180,14 @@ class RustVaultBackend implements VaultBackend {
       );
 
   @override
+  Future<Uint8List?> readFileThumbnail(int handle, String fileId) =>
+      rust.readFileThumbnail(handle: _h(handle), fileId: fileId);
+
+  @override
+  Future<void> setFileThumbnail(int handle, String fileId, Uint8List data) =>
+      rust.setFileThumbnail(handle: _h(handle), fileId: fileId, data: data);
+
+  @override
   Future<void> renameFile(int handle, String fileId, String name) =>
       rust.renameFile(handle: _h(handle), fileId: fileId, newName: name);
 

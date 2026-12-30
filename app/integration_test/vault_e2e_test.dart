@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:jidar/collection_seeds.dart';
+import 'package:jidar/file_thumbnails.dart';
 import 'package:jidar/main.dart';
 import 'package:jidar/platform/platform_bridge.dart';
 import 'package:jidar/rust_backend.dart';
@@ -51,6 +52,29 @@ Future<void> revealCollection(WidgetTester tester, String name) async {
     await tester.pump(const Duration(milliseconds: 100));
   }
   throw TestFailure('Timed out revealing collection $name');
+}
+
+Uint8List _minimalPdf() {
+  final objects = <String>[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << >> >>',
+    '<< /Length 0 >>\nstream\nendstream',
+  ];
+  final buffer = StringBuffer('%PDF-1.4\n');
+  final offsets = <int>[];
+  for (var i = 0; i < objects.length; i++) {
+    offsets.add(buffer.length);
+    buffer.write('${i + 1} 0 obj\n${objects[i]}\nendobj\n');
+  }
+  final xrefOffset = buffer.length;
+  buffer.write('xref\n0 ${objects.length + 1}\n');
+  buffer.write('0000000000 65535 f \n');
+  for (final offset in offsets) {
+    buffer.write('${offset.toString().padLeft(10, '0')} 00000 n \n');
+  }
+  buffer.write('trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n$xrefOffset\n%%EOF\n');
+  return Uint8List.fromList(utf8.encode(buffer.toString()));
 }
 
 /// End-to-end tests against the real Rust core on Windows.
@@ -193,6 +217,22 @@ void main() {
     await backend.moveFile(handle, file.id, folder.id);
     expect((await backend.listFiles(handle, collection.id)).single.folderId, folder.id);
 
+    // Encrypted display thumbnails round-trip through the real Rust blob store
+    // and a real image is downscaled by the Flutter codec.
+    final probePng = Uint8List.fromList(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+    final photo = await backend.importFile(handle, collection.id, 'photo.png', 'image/png', probePng);
+    final generatedThumb = await downscaleImageToPngThumbnail(probePng);
+    expect(generatedThumb, isNotNull);
+    expect(generatedThumb!.length, greaterThan(8));
+    expect(await backend.readFileThumbnail(handle, photo.id), isNull);
+    await backend.setFileThumbnail(handle, photo.id, generatedThumb);
+    expect(await backend.readFileThumbnail(handle, photo.id), generatedThumb);
+
+    // Real first-page PDF thumbnail rendering through pdfrx.
+    final pdfThumb = await renderPdfFirstPageThumbnail(_minimalPdf(), 'sample.pdf');
+    expect(pdfThumb, isNotNull);
+    expect(pdfThumb!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+
     final note = await backend.createNote(handle, collection.id, 'First note', 'secret body');
     final tag = await backend.createTag(handle, collection.id, 'urgent', '#C2453D');
     await backend.addNoteTag(handle, note.id, tag.id);
@@ -274,10 +314,13 @@ void main() {
     expect(restoredFolders.single.id, folder.id);
     expect(restoredFolders.single.name, 'Insurance');
     final restoredFiles = await backend.listFiles(restoredHandle, collection.id);
-    expect(restoredFiles.single.name, 'payload.bin');
-    expect(restoredFiles.single.folderId, folder.id);
-    final restoredBytes = await backend.readFile(restoredHandle, restoredFiles.single.id);
+    expect(restoredFiles.length, 2);
+    final restoredPayload = restoredFiles.singleWhere((f) => f.name == 'payload.bin');
+    expect(restoredPayload.folderId, folder.id);
+    final restoredBytes = await backend.readFile(restoredHandle, restoredPayload.id);
     expect(restoredBytes.length, data.length);
+    final restoredPhoto = restoredFiles.singleWhere((f) => f.name == 'photo.png');
+    expect(await backend.readFileThumbnail(restoredHandle, restoredPhoto.id), generatedThumb);
     final restoredNotes = await backend.listNotes(restoredHandle, collection.id);
     expect(restoredNotes.single.body, 'updated body');
     final restoredLinks = await backend.listLinks(restoredHandle, collection.id);
