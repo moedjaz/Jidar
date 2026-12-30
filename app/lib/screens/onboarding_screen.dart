@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../state/vault_controller.dart';
+import '../widgets/brand.dart';
 
 /// Three-step onboarding: passphrase, recovery phrase, word verification.
 class OnboardingScreen extends StatefulWidget {
@@ -122,37 +123,91 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 520;
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(32),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.shield_outlined, color: theme.colorScheme.primary, size: 32),
-                    const SizedBox(width: 12),
-                    Text('Welcome to Jidar', style: theme.textTheme.headlineSmall),
-                  ],
+      body: JidarBackdrop(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(horizontal: compact ? 18 : 32, vertical: 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 540),
+                child: JidarPanel(
+                  padding: compact
+                      ? const EdgeInsets.fromLTRB(22, 24, 22, 22)
+                      : const EdgeInsets.fromLTRB(34, 32, 34, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const JidarBrandMark(size: 44),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Welcome to Jidar', style: theme.textTheme.headlineSmall),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Your private, offline vault',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    letterSpacing: 1.4,
+                                    fontWeight: FontWeight.w600,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        'Files, documents, secrets, notes and links, encrypted on this device with keys '
+                        'that never leave it.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      if (_step == 0) ..._passphraseStep(theme),
+                      if (_step == 1) ..._phraseStep(theme),
+                      if (_step == 2) ..._verifyStep(theme),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: theme.colorScheme.error.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.error_outline, size: 18, color: theme.colorScheme.error),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _error!,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.error,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  'Files, documents, secrets, notes and links, encrypted on this device with keys '
-                  'that never leave it.',
-                  style: theme.textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 24),
-                if (_step == 0) ..._passphraseStep(theme),
-                if (_step == 1) ..._phraseStep(theme),
-                if (_step == 2) ..._verifyStep(theme),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-                ],
-              ],
+              ),
             ),
           ),
         ),

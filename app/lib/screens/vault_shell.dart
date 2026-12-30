@@ -15,6 +15,7 @@ import '../previews.dart';
 import '../state/vault_controller.dart';
 import '../theme.dart';
 import '../version.dart';
+import '../widgets/brand.dart';
 
 class VaultShell extends StatefulWidget {
   const VaultShell({super.key, required this.controller});
@@ -77,14 +78,54 @@ class _VaultShellState extends State<VaultShell> {
       animation: c,
       builder: (context, _) {
         _maybeConfirmSharedLink(context);
+        final theme = Theme.of(context);
         final narrow = MediaQuery.sizeOf(context).width < 720;
         final content = _dragging
-            ? Container(
-                color: Theme.of(context).colorScheme.primaryContainer,
-                alignment: Alignment.center,
-                child: const Text('Drop files to import them into this collection'),
+            ? Padding(
+                padding: const EdgeInsets.all(jidarPagePadding),
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(jidarRadiusLg),
+                    border: Border.all(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.file_download_outlined, size: 40, color: theme.colorScheme.primary),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Drop files to import them into this collection',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               )
-            : _sectionContent(context);
+            : AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.012),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: KeyedSubtree(
+                  key: ValueKey(c.section),
+                  child: _sectionContent(context),
+                ),
+              );
         final body = c.activity == null
             ? content
             : Column(
@@ -108,7 +149,6 @@ class _VaultShellState extends State<VaultShell> {
                     body: Row(
                       children: [
                         _Sidebar(controller: c, onLock: () => c.lock()),
-                        const VerticalDivider(width: 1),
                         Expanded(child: body),
                       ],
                     ),
@@ -126,6 +166,8 @@ class _VaultShellState extends State<VaultShell> {
       VaultSection.documents,
       VaultSection.links,
     ];
+    final theme = Theme.of(context);
+    final tokens = JidarTokens.of(context);
     final index = primary.indexOf(c.section);
     return Scaffold(
       appBar: AppBar(
@@ -133,6 +175,7 @@ class _VaultShellState extends State<VaultShell> {
           key: const Key('mobile-collection-menu'),
           tooltip: 'Switch collection',
           onSelected: (id) => c.selectCollection(id),
+          color: theme.colorScheme.primary,
           itemBuilder: (_) => [
             for (final col in c.collections)
               PopupMenuItem(value: col.id, child: Text(col.name)),
@@ -140,11 +183,18 @@ class _VaultShellState extends State<VaultShell> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.folder_outlined, size: 18),
-              const SizedBox(width: 6),
-              Text(c.currentCollection?.name ?? 'Jidar'),
+              Icon(Icons.folder_outlined, size: 18, color: theme.colorScheme.primary),
+              const SizedBox(width: 8),
+              Text(
+                c.currentCollection?.name ?? 'Jidar',
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
             ],
           ),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: tokens.navBarBorder),
         ),
         actions: [
           IconButton(
@@ -162,15 +212,21 @@ class _VaultShellState extends State<VaultShell> {
         ],
       ),
       body: body,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index < 0 ? 0 : index,
-        onDestinationSelected: (i) => c.selectSection(primary[i]),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.folder_outlined), label: 'Files'),
-          NavigationDestination(icon: Icon(Icons.sticky_note_2_outlined), label: 'Notes'),
-          NavigationDestination(icon: Icon(Icons.badge_outlined), label: 'Documents'),
-          NavigationDestination(icon: Icon(Icons.link_outlined), label: 'Links'),
-        ],
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.navBarBackground,
+          border: Border(top: BorderSide(color: tokens.navBarBorder)),
+        ),
+        child: NavigationBar(
+          selectedIndex: index < 0 ? 0 : index,
+          onDestinationSelected: (i) => c.selectSection(primary[i]),
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.folder_outlined), label: 'Files'),
+            NavigationDestination(icon: Icon(Icons.sticky_note_2_outlined), label: 'Notes'),
+            NavigationDestination(icon: Icon(Icons.badge_outlined), label: 'Documents'),
+            NavigationDestination(icon: Icon(Icons.link_outlined), label: 'Links'),
+          ],
+        ),
       ),
     );
   }
@@ -190,10 +246,23 @@ class _VaultShellState extends State<VaultShell> {
       context: context,
       builder: (sheetContext) {
         final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+        final scheme = Theme.of(sheetContext).colorScheme;
         return SafeArea(
         child: ListView(
           shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 8),
           children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 8),
+                decoration: BoxDecoration(
+                  color: scheme.outline.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
             ListTile(
               key: const Key('mobile-new-collection'),
               leading: const Icon(Icons.create_new_folder_outlined),
@@ -307,13 +376,13 @@ class _VaultShellState extends State<VaultShell> {
         }
       },
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(jidarPagePadding),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(child: Text(collection.name, style: theme.textTheme.headlineSmall)),
+            _PageHeader(
+              title: collection.name,
+              actions: [
                 IconButton(
                   key: const Key('view-toggle'),
                   tooltip: c.viewMode == ItemViewMode.list ? 'Grid view' : 'List view',
@@ -326,14 +395,15 @@ class _VaultShellState extends State<VaultShell> {
                 FilledButton.icon(
                   key: const Key('import-button'),
                   onPressed: () => _importFiles(context),
-                  icon: const Icon(Icons.upload_file),
+                  icon: const Icon(Icons.upload_file, size: 18),
                   label: const Text('Import'),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (c.folders.isNotEmpty) ...[
                   ChoiceChip(
@@ -353,6 +423,11 @@ class _VaultShellState extends State<VaultShell> {
                         PopupMenuButton<String>(
                           key: Key('folder-menu-${folder.name}'),
                           tooltip: 'Folder actions',
+                          icon: Icon(
+                            Icons.more_horiz,
+                            size: 18,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                           onSelected: (action) => _folderAction(context, folder, action),
                           itemBuilder: (_) => const [
                             PopupMenuItem(value: 'rename', child: Text('Rename')),
@@ -369,7 +444,7 @@ class _VaultShellState extends State<VaultShell> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: jidarSectionGap),
             Expanded(
               child: files.isEmpty
                   ? const _EmptyState(
@@ -386,9 +461,9 @@ class _VaultShellState extends State<VaultShell> {
                       : GridView.builder(
                           gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 220,
-                            mainAxisExtent: 150,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
+                            mainAxisExtent: 152,
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
                           ),
                           itemCount: files.length,
                           itemBuilder: (context, i) => _fileCard(context, files[i]),
@@ -512,12 +587,18 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _fileTile(BuildContext context, VaultFile file) {
+    final theme = Theme.of(context);
     return ListTile(
-      leading: Icon(_iconFor(file)),
-      title: Text(file.name),
-      subtitle: Text('${formatBytes(file.sizeBytes)} · ${_dateLabel(file.updatedAt)}'),
+      leading: _IconBadge(icon: _iconFor(file)),
+      title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: _mutedText(
+        theme,
+        '${formatBytes(file.sizeBytes)} · ${_dateLabel(file.updatedAt)}',
+        maxLines: 1,
+      ),
       onTap: () => _previewFile(context, file),
       trailing: PopupMenuButton<String>(
+        icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
         onSelected: (action) => _fileAction(context, file, action),
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'preview', child: Text('Preview')),
@@ -532,20 +613,25 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _fileCard(BuildContext context, VaultFile file) {
-    return Card(
-      child: InkWell(
-        onTap: () => _previewFile(context, file),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(_iconFor(file), size: 32),
-              const Spacer(),
-              Text(file.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-              Text(formatBytes(file.sizeBytes), style: Theme.of(context).textTheme.bodySmall),
-            ],
-          ),
+    final theme = Theme.of(context);
+    return _HoverCard(
+      onTap: () => _previewFile(context, file),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _IconBadge(icon: _iconFor(file), size: 40),
+            const Spacer(),
+            Text(
+              file.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 2),
+            Text(formatBytes(file.sizeBytes), style: theme.textTheme.bodySmall),
+          ],
         ),
       ),
     );
@@ -595,30 +681,69 @@ class _VaultShellState extends State<VaultShell> {
       if (!context.mounted) return;
       await showDialog<void>(
         context: context,
-        builder: (context) => Dialog(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
+        builder: (context) {
+          final theme = Theme.of(context);
+          final tokens = JidarTokens.of(context);
+          return Dialog(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760, maxHeight: 660),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(file.name, style: Theme.of(context).textTheme.titleMedium)),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                    child: Row(
+                      children: [
+                        _IconBadge(icon: _iconFor(file)),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                file.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${formatBytes(file.sizeBytes)} · ${_dateLabel(file.updatedAt)}',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close preview',
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  Expanded(child: _previewBody(context, file, bytes)),
+                  Divider(height: 1, color: tokens.cardBorder),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(jidarRadiusMd),
+                          border: Border.all(color: theme.colorScheme.outlineVariant),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(jidarRadiusMd),
+                          child: _previewBody(context, file, bytes),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
-          ),
-        ),
+          );
+        },
       );
     } catch (e) {
       if (context.mounted) {
@@ -629,11 +754,20 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _previewBody(BuildContext context, VaultFile file, Uint8List bytes) {
     final theme = Theme.of(context);
+    final tokens = JidarTokens.of(context);
     final kind = previewKindFor(file.name, file.mimeType);
     final mono = TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: theme.colorScheme.onSurface);
     switch (kind) {
       case PreviewKind.image:
-        return Center(child: Image.memory(bytes, fit: BoxFit.contain));
+        return Padding(
+          padding: const EdgeInsets.all(8),
+          child: Center(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(jidarRadiusSm),
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          ),
+        );
       case PreviewKind.heic:
         return _heicPreview(bytes);
       case PreviewKind.pdf:
@@ -641,12 +775,12 @@ class _VaultShellState extends State<VaultShell> {
           bytes,
           sourceName: file.name,
           params: PdfViewerParams(
-            backgroundColor: theme.colorScheme.surfaceContainerHighest,
-            matchTextColor: jidarGold.withValues(alpha: 0.35),
-            activeMatchTextColor: jidarGoldDark.withValues(alpha: 0.45),
+            backgroundColor: tokens.pdfPageBackground,
+            matchTextColor: tokens.pdfMatchText,
+            activeMatchTextColor: tokens.pdfActiveMatchText,
             pageDropShadow: BoxShadow(
-              color: jidarBlack.withValues(alpha: 0.28),
-              blurRadius: 6,
+              color: tokens.pdfPageShadow,
+              blurRadius: 8,
               spreadRadius: 1,
               offset: const Offset(0, 2),
             ),
@@ -798,22 +932,21 @@ class _VaultShellState extends State<VaultShell> {
         : c.notes.where((n) => c.tagsForNote(n.id).contains(_tagFilter)).toList();
     final tagNames = {for (final t in c.tags) t.id: t.name};
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('Notes', style: theme.textTheme.headlineSmall)),
+          _PageHeader(
+            title: 'Notes',
+            actions: [
               FilledButton.icon(
                 key: const Key('new-note-button'),
                 onPressed: () => c.createNote(),
-                icon: const Icon(Icons.add),
+                icon: const Icon(Icons.add, size: 18),
                 label: const Text('New note'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -843,7 +976,7 @@ class _VaultShellState extends State<VaultShell> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: jidarSectionGap),
           Expanded(
             child: notes.isEmpty
                 ? const _EmptyState(
@@ -858,12 +991,12 @@ class _VaultShellState extends State<VaultShell> {
                       final note = notes[i];
                       final tagIds = c.tagsForNote(note.id);
                       return ListTile(
-                        leading: const Icon(Icons.sticky_note_2_outlined),
+                        leading: const _IconBadge(icon: Icons.sticky_note_2_outlined),
                         title: Text(note.title.isEmpty ? 'Untitled note' : note.title),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(note.body, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            _mutedText(theme, note.body, maxLines: 1),
                             if (tagIds.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(top: 4),
@@ -888,12 +1021,12 @@ class _VaultShellState extends State<VaultShell> {
                           children: [
                             IconButton(
                               tooltip: 'Toggle favourite',
-                              icon: const Icon(Icons.star_outline),
+                              icon: const Icon(Icons.star_outline, size: 20),
                               onPressed: () => c.toggleFavourite('note', note.id),
                             ),
                             IconButton(
                               tooltip: 'Delete',
-                              icon: const Icon(Icons.delete_outline),
+                              icon: const Icon(Icons.delete_outline, size: 20),
                               onPressed: () => c.deleteNote(note.id),
                             ),
                           ],
@@ -945,7 +1078,6 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _documentsPage(BuildContext context) {
-    final theme = Theme.of(context);
     final query = _documentQuery.trim().toLowerCase();
     final docs = c.documents.where((d) {
       if (query.isEmpty) return true;
@@ -956,26 +1088,25 @@ class _VaultShellState extends State<VaultShell> {
               f.label.toLowerCase().contains(query) || f.value.toLowerCase().contains(query));
     }).toList();
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('Documents', style: theme.textTheme.headlineSmall)),
+          _PageHeader(
+            title: 'Documents',
+            actions: [
               FilledButton.icon(
                 key: const Key('new-document-button'),
                 onPressed: () => _editDocument(context, null),
-                icon: const Icon(Icons.add),
+                icon: const Icon(Icons.add, size: 18),
                 label: const Text('New document'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
           TextField(
             key: const Key('document-search'),
             decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: Icon(Icons.search, size: 20),
               hintText: 'Search titles, numbers, notes and custom fields',
             ),
             onChanged: (v) => setState(() => _documentQuery = v),
@@ -1000,6 +1131,7 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _documentTile(BuildContext context, VaultDocument doc) {
+    final theme = Theme.of(context);
     final tagIds = c.tagsForItem('document', doc.id);
     final tagNames = {for (final t in c.tags) t.id: t.name};
     final parts = <String>[
@@ -1010,12 +1142,12 @@ class _VaultShellState extends State<VaultShell> {
     ];
     return ListTile(
       key: Key('document-${doc.title}'),
-      leading: Icon(_documentIcon(doc.category)),
+      leading: _IconBadge(icon: _documentIcon(doc.category)),
       title: Text(doc.title.isEmpty ? 'Untitled document' : doc.title),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(parts.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis),
+          _mutedText(theme, parts.join(' · '), maxLines: 1),
           if (tagIds.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -1036,6 +1168,7 @@ class _VaultShellState extends State<VaultShell> {
       ),
       trailing: PopupMenuButton<String>(
         key: Key('document-menu-${doc.title}'),
+        icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
         onSelected: (action) => _documentAction(context, doc, action),
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'edit', child: Text('Edit')),
@@ -1406,16 +1539,21 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _linkThumb(VaultLink link, {double size = 48, bool expand = false}) {
+    final theme = Theme.of(context);
     final placeholder = Container(
       width: expand ? double.infinity : size,
       height: expand ? double.infinity : size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(jidarRadiusMd),
+        color: theme.colorScheme.surfaceContainerHigh,
+        border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       alignment: Alignment.center,
-      child: Icon(_linkIcon(link.kind), size: expand ? 40 : 22),
+      child: Icon(
+        _linkIcon(link.kind),
+        size: expand ? 40 : 22,
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
     );
     if (!link.hasThumbnail) return placeholder;
     return FutureBuilder<Uint8List?>(
@@ -1424,13 +1562,14 @@ class _VaultShellState extends State<VaultShell> {
         final bytes = snap.data;
         if (bytes == null || bytes.isEmpty) return placeholder;
         return ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(jidarRadiusMd),
           child: Image.memory(
             bytes,
             width: expand ? double.infinity : size,
             height: expand ? double.infinity : size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
+            errorBuilder: (_, _, _) => placeholder,
           ),
         );
       },
@@ -1496,17 +1635,18 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _linkTile(BuildContext context, VaultLink link) {
+    final theme = Theme.of(context);
     final fav = c.favourites.any((f) => f.itemType == 'link' && f.itemId == link.id);
     return ListTile(
       key: Key('link-tile-${link.id}'),
       leading: _linkThumb(link),
       title: Text(link.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(_linkSubtitle(link), maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: _mutedText(theme, _linkSubtitle(link), maxLines: 1),
       onTap: () => _openLink(context, link),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (fav) const Icon(Icons.star, size: 18),
+          if (fav) Icon(Icons.star, size: 18, color: theme.colorScheme.primary),
           _linkMenu(context, link),
         ],
       ),
@@ -1515,45 +1655,47 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _linkCard(BuildContext context, VaultLink link) {
     final theme = Theme.of(context);
-    return Card(
+    return _HoverCard(
       key: Key('link-card-${link.id}'),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openLink(context, link),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: SizedBox(width: double.infinity, child: _linkThumb(link, expand: true))),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    link.displayTitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _linkSubtitle(link),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                      _linkMenu(context, link),
-                    ],
-                  ),
-                ],
-              ),
+      onTap: () => _openLink(context, link),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: SizedBox(width: double.infinity, child: _linkThumb(link, expand: true)),
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 4, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  link.displayTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _linkSubtitle(link),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    _linkMenu(context, link),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1573,13 +1715,13 @@ class _VaultShellState extends State<VaultShell> {
         : c.links.where((l) => l.kind == _linkKindFilter).toList();
     final pendingCount = c.links.where((l) => l.status == 'pending').length;
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('Links', style: theme.textTheme.headlineSmall)),
+          _PageHeader(
+            title: 'Links',
+            actions: [
               IconButton(
                 key: const Key('links-view-toggle'),
                 tooltip: c.viewMode == ItemViewMode.list ? 'Grid view' : 'List view',
@@ -1592,12 +1734,11 @@ class _VaultShellState extends State<VaultShell> {
               FilledButton.icon(
                 key: const Key('add-link-button'),
                 onPressed: () => _addLink(context),
-                icon: const Icon(Icons.add_link),
+                icon: const Icon(Icons.add_link, size: 18),
                 label: const Text('Add link'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1629,7 +1770,7 @@ class _VaultShellState extends State<VaultShell> {
               style: theme.textTheme.bodySmall,
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: jidarSectionGap),
           Expanded(
             child: links.isEmpty
                 ? const _EmptyState(
@@ -1640,10 +1781,10 @@ class _VaultShellState extends State<VaultShell> {
                 : c.viewMode == ItemViewMode.grid
                     ? GridView.builder(
                         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 260,
-                          mainAxisExtent: 230,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
+                          maxCrossAxisExtent: 264,
+                          mainAxisExtent: 232,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
                         ),
                         itemCount: links.length,
                         itemBuilder: (context, i) => _linkCard(context, links[i]),
@@ -1801,14 +1942,14 @@ class _VaultShellState extends State<VaultShell> {
     final theme = Theme.of(context);
     final items = c.expiringItems;
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Expiring soon', style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 4),
-          Text('Documents and secrets expiring or overdue within 30 days.', style: theme.textTheme.bodySmall),
-          const SizedBox(height: 16),
+          _PageHeader(
+            title: 'Expiring soon',
+            subtitle: 'Documents and secrets expiring or overdue within 30 days.',
+          ),
           Expanded(
             child: items.isEmpty
                 ? const _EmptyState(
@@ -1829,12 +1970,14 @@ class _VaultShellState extends State<VaultShell> {
                               : 'In ${item.daysLeft} day${item.daysLeft == 1 ? '' : 's'}';
                       return ListTile(
                         key: Key('expiring-${item.itemType}-${item.title}'),
-                        leading: Icon(
-                          item.itemType == 'document' ? Icons.badge_outlined : Icons.key_outlined,
+                        leading: _IconBadge(
+                          icon: item.itemType == 'document' ? Icons.badge_outlined : Icons.key_outlined,
                         ),
                         title: Text(item.title),
-                        subtitle: Text(
+                        subtitle: _mutedText(
+                          theme,
                           '${item.itemType == 'document' ? 'Document' : 'Secret'} · expires ${_dateLabel(item.expiry)}',
+                          maxLines: 1,
                         ),
                         trailing: Chip(
                           label: Text(label),
@@ -1878,7 +2021,6 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _secretsPage(BuildContext context) {
-    final theme = Theme.of(context);
     final query = _secretQuery.trim().toLowerCase();
     final secrets = c.secrets.where((s) {
       if (query.isEmpty) return true;
@@ -1888,26 +2030,25 @@ class _VaultShellState extends State<VaultShell> {
           s.notes.toLowerCase().contains(query);
     }).toList();
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('Secrets', style: theme.textTheme.headlineSmall)),
+          _PageHeader(
+            title: 'Secrets',
+            actions: [
               FilledButton.icon(
                 key: const Key('new-secret-button'),
                 onPressed: () => _editSecret(context, null),
-                icon: const Icon(Icons.add),
+                icon: const Icon(Icons.add, size: 18),
                 label: const Text('New secret'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
           TextField(
             key: const Key('secret-search'),
             decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: Icon(Icons.search, size: 20),
               hintText: 'Search titles, usernames, URLs and notes',
             ),
             onChanged: (v) => setState(() => _secretQuery = v),
@@ -1932,6 +2073,7 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _secretTile(BuildContext context, VaultSecret secret) {
+    final theme = Theme.of(context);
     final tagIds = c.tagsForItem('secret', secret.id);
     final tagNames = {for (final t in c.tags) t.id: t.name};
     final subtitle = <String>[
@@ -1941,12 +2083,12 @@ class _VaultShellState extends State<VaultShell> {
     ].join(' · ');
     return ListTile(
       key: Key('secret-${secret.title}'),
-      leading: Icon(_secretIcon(secret.kind)),
+      leading: _IconBadge(icon: _secretIcon(secret.kind)),
       title: Text(secret.title.isEmpty ? 'Untitled secret' : secret.title),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          _mutedText(theme, subtitle, maxLines: 1),
           if (tagIds.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -1967,6 +2109,7 @@ class _VaultShellState extends State<VaultShell> {
       ),
       trailing: PopupMenuButton<String>(
         key: Key('secret-menu-${secret.title}'),
+        icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
         onSelected: (action) => _secretAction(context, secret, action),
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'reveal', child: Text('Reveal / copy value')),
@@ -2298,12 +2441,11 @@ class _VaultShellState extends State<VaultShell> {
         .where((f) => titles.containsKey('${f.itemType}:${f.itemId}'))
         .toList();
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Favourites', style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 12),
+          const _PageHeader(title: 'Favourites'),
           Expanded(
             child: entries.isEmpty
                 ? const _EmptyState(
@@ -2315,12 +2457,14 @@ class _VaultShellState extends State<VaultShell> {
                     children: [
                       for (final f in entries)
                         ListTile(
-                          leading: Icon(f.itemType == 'file'
-                              ? Icons.insert_drive_file_outlined
-                              : Icons.sticky_note_2_outlined),
+                          leading: _IconBadge(
+                            icon: f.itemType == 'file'
+                                ? Icons.insert_drive_file_outlined
+                                : Icons.sticky_note_2_outlined,
+                          ),
                           title: Text(titles['${f.itemType}:${f.itemId}']!),
                           trailing: IconButton(
-                            icon: const Icon(Icons.star),
+                            icon: Icon(Icons.star, color: theme.colorScheme.primary),
                             onPressed: () => c.toggleFavourite(f.itemType, f.itemId),
                           ),
                         ),
@@ -2339,13 +2483,17 @@ class _VaultShellState extends State<VaultShell> {
         c.deletedSecrets.isEmpty &&
         c.deletedDocuments.isEmpty &&
         c.deletedLinks.isEmpty;
+    Widget deleteForever(IconData icon, VoidCallback onPressed) => IconButton(
+          tooltip: 'Delete forever',
+          icon: Icon(icon, size: 20, color: theme.colorScheme.error),
+          onPressed: onPressed,
+        );
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Recently deleted', style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 12),
+          const _PageHeader(title: 'Recently deleted'),
           Expanded(
             child: isEmpty
                 ? const _EmptyState(
@@ -2357,7 +2505,7 @@ class _VaultShellState extends State<VaultShell> {
                     children: [
                       for (final file in c.deletedFiles)
                         ListTile(
-                          leading: const Icon(Icons.insert_drive_file_outlined),
+                          leading: const _IconBadge(icon: Icons.insert_drive_file_outlined),
                           title: Text(file.name),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -2366,17 +2514,13 @@ class _VaultShellState extends State<VaultShell> {
                                 onPressed: () => c.restoreFile(file.id),
                                 child: const Text('Restore'),
                               ),
-                              IconButton(
-                                tooltip: 'Delete forever',
-                                icon: const Icon(Icons.delete_forever_outlined),
-                                onPressed: () => c.purgeFile(file.id),
-                              ),
+                              deleteForever(Icons.delete_forever_outlined, () => c.purgeFile(file.id)),
                             ],
                           ),
                         ),
                       for (final note in c.deletedNotes)
                         ListTile(
-                          leading: const Icon(Icons.sticky_note_2_outlined),
+                          leading: const _IconBadge(icon: Icons.sticky_note_2_outlined),
                           title: Text(note.title),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -2385,17 +2529,13 @@ class _VaultShellState extends State<VaultShell> {
                                 onPressed: () => c.restoreNote(note.id),
                                 child: const Text('Restore'),
                               ),
-                              IconButton(
-                                tooltip: 'Delete forever',
-                                icon: const Icon(Icons.delete_forever_outlined),
-                                onPressed: () => c.purgeNote(note.id),
-                              ),
+                              deleteForever(Icons.delete_forever_outlined, () => c.purgeNote(note.id)),
                             ],
                           ),
                         ),
                       for (final doc in c.deletedDocuments)
                         ListTile(
-                          leading: const Icon(Icons.description_outlined),
+                          leading: const _IconBadge(icon: Icons.description_outlined),
                           title: Text(doc.title),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -2404,17 +2544,16 @@ class _VaultShellState extends State<VaultShell> {
                                 onPressed: () => c.restoreDocument(doc.id),
                                 child: const Text('Restore'),
                               ),
-                              IconButton(
-                                tooltip: 'Delete forever',
-                                icon: const Icon(Icons.delete_forever_outlined),
-                                onPressed: () => c.purgeDocument(doc.id),
+                              deleteForever(
+                                Icons.delete_forever_outlined,
+                                () => c.purgeDocument(doc.id),
                               ),
                             ],
                           ),
                         ),
                       for (final secret in c.deletedSecrets)
                         ListTile(
-                          leading: const Icon(Icons.key_outlined),
+                          leading: const _IconBadge(icon: Icons.key_outlined),
                           title: Text(secret.title),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -2423,17 +2562,16 @@ class _VaultShellState extends State<VaultShell> {
                                 onPressed: () => c.restoreSecret(secret.id),
                                 child: const Text('Restore'),
                               ),
-                              IconButton(
-                                tooltip: 'Delete forever',
-                                icon: const Icon(Icons.delete_forever_outlined),
-                                onPressed: () => c.purgeSecret(secret.id),
+                              deleteForever(
+                                Icons.delete_forever_outlined,
+                                () => c.purgeSecret(secret.id),
                               ),
                             ],
                           ),
                         ),
                       for (final link in c.deletedLinks)
                         ListTile(
-                          leading: const Icon(Icons.link_outlined),
+                          leading: const _IconBadge(icon: Icons.link_outlined),
                           title: Text(link.displayTitle),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -2442,11 +2580,7 @@ class _VaultShellState extends State<VaultShell> {
                                 onPressed: () => c.restoreLink(link.id),
                                 child: const Text('Restore'),
                               ),
-                              IconButton(
-                                tooltip: 'Delete forever',
-                                icon: const Icon(Icons.delete_forever_outlined),
-                                onPressed: () => c.purgeLink(link.id),
-                              ),
+                              deleteForever(Icons.delete_forever_outlined, () => c.purgeLink(link.id)),
                             ],
                           ),
                         ),
@@ -2476,11 +2610,12 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _hitTile(BuildContext context, GlobalSearchHit hit) {
+    final theme = Theme.of(context);
     return ListTile(
       key: Key('hit-${hit.itemType}-${hit.itemId}'),
-      leading: Icon(_itemTypeIcon(hit.itemType)),
+      leading: _IconBadge(icon: _itemTypeIcon(hit.itemType)),
       title: Text(hit.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text('${itemTypeLabel(hit.itemType)} · ${hit.collectionName}'),
+      subtitle: _mutedText(theme, '${itemTypeLabel(hit.itemType)} · ${hit.collectionName}', maxLines: 1),
       onTap: () => _openHit(context, hit),
     );
   }
@@ -2515,14 +2650,19 @@ class _VaultShellState extends State<VaultShell> {
       365 => 'Last year',
       _ => 'Any time',
     };
+    final tokens = JidarTokens.of(context);
+    final inputStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurface,
+      fontWeight: FontWeight.w500,
+    );
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('Search', style: theme.textTheme.headlineSmall)),
+          _PageHeader(
+            title: 'Search',
+            actions: [
               IconButton(
                 key: const Key('quick-open-button'),
                 tooltip: 'Quick open (Ctrl+K)',
@@ -2533,17 +2673,16 @@ class _VaultShellState extends State<VaultShell> {
               FilledButton.tonalIcon(
                 key: const Key('save-search-button'),
                 onPressed: () => _saveSmartFolder(context),
-                icon: const Icon(Icons.bookmark_add_outlined),
+                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
                 label: const Text('Save search'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
           TextField(
             key: const Key('search-field'),
             autofocus: true,
             decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: Icon(Icons.search, size: 20),
               hintText: 'Search every collection — titles and content',
             ),
             onChanged: (v) => c.updateGlobalSearch(query: v),
@@ -2554,33 +2693,47 @@ class _VaultShellState extends State<VaultShell> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              DropdownButton<String>(
-                key: const Key('search-collection'),
-                value: c.globalCollection,
-                underline: const SizedBox.shrink(),
-                items: [
-                  const DropdownMenuItem(value: '', child: Text('All collections')),
-                  for (final col in c.collections)
-                    DropdownMenuItem(value: col.id, child: Text(col.name)),
-                ],
-                onChanged: (v) => c.updateGlobalSearch(collectionId: v ?? ''),
+              _DropdownPill(
+                child: DropdownButton<String>(
+                  key: const Key('search-collection'),
+                  value: c.globalCollection,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: tokens.card,
+                  borderRadius: BorderRadius.circular(jidarRadiusMd),
+                  icon: Icon(Icons.expand_more, size: 18, color: theme.colorScheme.onSurfaceVariant),
+                  style: inputStyle,
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('All collections')),
+                    for (final col in c.collections)
+                      DropdownMenuItem(value: col.id, child: Text(col.name)),
+                  ],
+                  onChanged: (v) => c.updateGlobalSearch(collectionId: v ?? ''),
+                ),
               ),
-              DropdownButton<int>(
-                key: const Key('search-date'),
-                value: c.globalDays,
-                underline: const SizedBox.shrink(),
-                items: const [
-                  DropdownMenuItem(value: 0, child: Text('Any time')),
-                  DropdownMenuItem(value: 7, child: Text('Last 7 days')),
-                  DropdownMenuItem(value: 30, child: Text('Last 30 days')),
-                  DropdownMenuItem(value: 365, child: Text('Last year')),
-                ],
-                onChanged: (v) => c.updateGlobalSearch(days: v ?? 0),
+              _DropdownPill(
+                child: DropdownButton<int>(
+                  key: const Key('search-date'),
+                  value: c.globalDays,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: tokens.card,
+                  borderRadius: BorderRadius.circular(jidarRadiusMd),
+                  icon: Icon(Icons.expand_more, size: 18, color: theme.colorScheme.onSurfaceVariant),
+                  style: inputStyle,
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('Any time')),
+                    DropdownMenuItem(value: 7, child: Text('Last 7 days')),
+                    DropdownMenuItem(value: 30, child: Text('Last 30 days')),
+                    DropdownMenuItem(value: 365, child: Text('Last year')),
+                  ],
+                  onChanged: (v) => c.updateGlobalSearch(days: v ?? 0),
+                ),
               ),
               Text('· $daysLabel', style: theme.textTheme.bodySmall),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -2615,14 +2768,13 @@ class _VaultShellState extends State<VaultShell> {
                 ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: jidarSectionGap),
           Expanded(
             child: c.globalHits.isEmpty
-                ? Center(
-                    child: Text(
-                      'Search across every collection, or choose filters to browse.',
-                      style: theme.textTheme.bodyMedium,
-                    ),
+                ? const _EmptyState(
+                    icon: Icons.manage_search_outlined,
+                    title: 'Start searching',
+                    hint: 'Search across every collection, or choose filters to browse.',
                   )
                 : ListView.separated(
                     itemCount: c.globalHits.length,
@@ -2656,27 +2808,22 @@ class _VaultShellState extends State<VaultShell> {
     final active = c.smartFolders.where((f) => f.id == c.activeSmartFolderId).firstOrNull;
     final tagNames = {for (final t in c.tags) t.id: t.name};
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('Smart folders', style: theme.textTheme.headlineSmall)),
+          _PageHeader(
+            title: 'Smart folders',
+            subtitle: 'Saved searches that stay up to date as you add items.',
+            actions: [
               TextButton.icon(
                 key: const Key('new-smart-folder-button'),
                 onPressed: () => c.selectSection(VaultSection.search),
-                icon: const Icon(Icons.search),
+                icon: const Icon(Icons.search, size: 18),
                 label: const Text('Run a search to save'),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Saved searches that stay up to date as you add items.',
-            style: theme.textTheme.bodySmall,
-          ),
-          const SizedBox(height: 12),
           if (c.smartFolders.isEmpty)
             Expanded(
               child: const _EmptyState(
@@ -2692,20 +2839,25 @@ class _VaultShellState extends State<VaultShell> {
                   for (final folder in c.smartFolders)
                     ListTile(
                       key: Key('smart-folder-${folder.name}'),
-                      leading: const Icon(Icons.filter_alt_outlined),
+                      leading: const _IconBadge(icon: Icons.filter_alt_outlined),
                       title: Text(folder.name),
-                      subtitle: Text([
-                        if (folder.query.isNotEmpty) '“${folder.query}”',
-                        if (folder.types.isNotEmpty) folder.types.map(itemTypeLabel).join(', '),
-                        if (folder.tagIds.isNotEmpty)
-                          folder.tagIds.map((id) => tagNames[id] ?? '').where((n) => n.isNotEmpty).join(', '),
-                        if (folder.days > 0) 'last ${folder.days} days',
-                        if (folder.favouritesOnly) 'favourites',
-                      ].join(' · ')),
+                      subtitle: _mutedText(
+                        theme,
+                        [
+                          if (folder.query.isNotEmpty) '“${folder.query}”',
+                          if (folder.types.isNotEmpty) folder.types.map(itemTypeLabel).join(', '),
+                          if (folder.tagIds.isNotEmpty)
+                            folder.tagIds.map((id) => tagNames[id] ?? '').where((n) => n.isNotEmpty).join(', '),
+                          if (folder.days > 0) 'last ${folder.days} days',
+                          if (folder.favouritesOnly) 'favourites',
+                        ].join(' · '),
+                        maxLines: 2,
+                      ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (c.activeSmartFolderId == folder.id) const Icon(Icons.check_circle_outline, size: 18),
+                          if (c.activeSmartFolderId == folder.id)
+                            Icon(Icons.check_circle_outline, size: 18, color: theme.colorScheme.primary),
                           TextButton(
                             key: Key('run-smart-folder-${folder.name}'),
                             onPressed: () => c.openSmartFolder(folder.id),
@@ -2714,7 +2866,7 @@ class _VaultShellState extends State<VaultShell> {
                           IconButton(
                             key: Key('delete-smart-folder-${folder.name}'),
                             tooltip: 'Delete smart folder',
-                            icon: const Icon(Icons.delete_outline),
+                            icon: const Icon(Icons.delete_outline, size: 20),
                             onPressed: () => c.deleteSmartFolder(folder.id),
                           ),
                         ],
@@ -2739,26 +2891,23 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Widget _recentPage(BuildContext context) {
-    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text('Recently added', style: theme.textTheme.headlineSmall)),
+          _PageHeader(
+            title: 'Recently added',
+            subtitle: 'The newest items across every collection.',
+            actions: [
               IconButton(
                 key: const Key('recent-refresh'),
                 tooltip: 'Refresh',
-                icon: const Icon(Icons.refresh),
                 onPressed: () => c.loadRecent(),
+                icon: const Icon(Icons.refresh),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text('The newest items across every collection.', style: theme.textTheme.bodySmall),
-          const SizedBox(height: 12),
           Expanded(
             child: c.recentItems.isEmpty
                 ? const _EmptyState(
@@ -2783,53 +2932,62 @@ class _VaultShellState extends State<VaultShell> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setState) => Dialog(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 480),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    key: const Key('quick-open-field'),
-                    controller: field,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.bolt_outlined),
-                      hintText: 'Jump to any item in any collection…',
+        builder: (context, setState) {
+          final theme = Theme.of(context);
+          return Dialog(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 580, maxHeight: 500),
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      key: const Key('quick-open-field'),
+                      controller: field,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.bolt_outlined, size: 20),
+                        hintText: 'Jump to any item in any collection…',
+                      ),
+                      onChanged: (v) async {
+                        final found = await c.quickSearch(v);
+                        if (context.mounted) setState(() => hits = found);
+                      },
+                      onSubmitted: (_) async {
+                        if (hits.isNotEmpty) {
+                          final hit = hits.first;
+                          Navigator.pop(dialogContext);
+                          await _openHit(context, hit);
+                        }
+                      },
                     ),
-                    onChanged: (v) async {
-                      final found = await c.quickSearch(v);
-                      if (context.mounted) setState(() => hits = found);
-                    },
-                    onSubmitted: (_) async {
-                      if (hits.isNotEmpty) {
-                        final hit = hits.first;
-                        Navigator.pop(dialogContext);
-                        await _openHit(context, hit);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  Flexible(
-                    child: hits.isEmpty
-                        ? const Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Text('Type to find notes, files, documents, secrets and links.'),
-                          )
-                        : ListView(
-                            shrinkWrap: true,
-                            children: [
-                              for (final hit in hits.take(12)) _hitTile(context, hit),
-                            ],
-                          ),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: hits.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                'Type to find notes, files, documents, secrets and links.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            )
+                          : ListView(
+                              shrinkWrap: true,
+                              children: [
+                                for (final hit in hits.take(12)) _hitTile(context, hit),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -2838,221 +2996,307 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _settingsPage(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = JidarTokens.of(context);
     final usage = c.usage;
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: ListView(
-        children: [
-          Text('Settings', style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 16),
-          if (usage != null)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.cloud_outlined),
-                title: Text('${formatBytes(usage.usedBytes)} stored in this collection'),
-                subtitle: Text('${usage.fileCount} files · ${usage.noteCount} notes'),
+    final dropdownStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurface,
+      fontWeight: FontWeight.w600,
+    );
+    return ListView(
+      padding: const EdgeInsets.all(jidarPagePadding),
+      children: [
+        Text('Settings', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 4),
+        Text(
+          'Manage your vault, privacy and appearance.',
+          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 20),
+        if (usage != null) ...[
+          Card(
+            child: ListTile(
+              leading: const _IconBadge(icon: Icons.cloud_outlined),
+              title: Text('${formatBytes(usage.usedBytes)} stored in this collection'),
+              subtitle: _mutedText(
+                theme,
+                '${usage.fileCount} files · ${usage.noteCount} notes',
+                maxLines: 1,
               ),
             ),
-          const SizedBox(height: 8),
-          ListTile(
-            leading: const Icon(Icons.lock_outline),
-            title: const Text('Lock now'),
-            onTap: () => c.lock(),
           ),
-          ListTile(
-            leading: const Icon(Icons.password_outlined),
-            title: const Text('Change passphrase'),
-            onTap: () => _changePassphrase(context),
-          ),
-          ListTile(
-            key: const Key('rotate-recovery'),
-            leading: const Icon(Icons.autorenew),
-            title: const Text('Replace recovery phrase'),
-            subtitle: const Text('Issues a new 24-word phrase. The old phrase stops working.'),
-            onTap: () => _rotateRecovery(context),
-          ),
-          const SizedBox(height: 12),
-          Text('Links', style: theme.textTheme.titleMedium),
-          ListTile(
-            key: const Key('fetch-link-metadata'),
-            leading: const Icon(Icons.travel_explore_outlined),
-            title: const Text('Fetch link metadata online'),
-            subtitle: const Text(
-              'Looks up titles, descriptions and thumbnails for saved links. '
-              'Off means links stay local and pending.',
-            ),
-            trailing: Switch(
-              value: c.fetchLinkMetadata,
-              onChanged: (v) => c.setFetchLinkMetadata(v),
-            ),
-            onTap: () => c.setFetchLinkMetadata(!c.fetchLinkMetadata),
-          ),
-          const SizedBox(height: 12),
-          Text(Platform.isAndroid ? 'Protection on this device' : 'Protection on this PC',
-              style: theme.textTheme.titleMedium),
-          ListTile(
-            key: const Key('hello-tile'),
-            leading: const Icon(Icons.fingerprint),
-            title: Text('Unlock with ${c.biometricLabel}'),
-            subtitle: Text(
-              !c.biometricSupported
-                  ? 'Available on Windows and Android only.'
-                  : c.helloEnrolled
-                      ? 'Enrolled. Your passphrase and recovery phrase still work.'
-                      : Platform.isAndroid
-                          ? 'Use your fingerprint or face, backed by the Android Keystore, to unlock this vault.'
-                          : 'Use Windows Hello (PIN, fingerprint or face) to unlock this vault on this PC.',
-            ),
-            trailing: !c.biometricSupported
-                ? null
-                : TextButton(
-                    key: Key(c.helloEnrolled ? 'hello-disable' : 'hello-enable'),
-                    onPressed: () async {
-                      if (c.helloEnrolled) {
-                        await c.disableHello();
-                        if (context.mounted) _toast(context, '${c.biometricLabel} removed.');
-                      } else {
-                        final error = await c.enrollHello();
-                        if (context.mounted) {
-                          _toast(context, error ?? '${c.biometricLabel} enabled.');
-                        }
-                      }
-                    },
-                    child: Text(c.helloEnrolled ? 'Disable' : 'Enable'),
-                  ),
-          ),
-          ListTile(
-            key: const Key('clipboard-clear-tile'),
-            leading: const Icon(Icons.content_paste_off_outlined),
-            title: const Text('Clear clipboard after copy'),
-            subtitle: const Text('Clears only if the clipboard still holds what Jidar copied.'),
-            trailing: DropdownButton<int>(
-              key: const Key('clipboard-clear-seconds'),
-              value: c.clipboardClearSeconds,
-              underline: const SizedBox.shrink(),
-              items: const [
-                DropdownMenuItem(value: 0, child: Text('Never')),
-                DropdownMenuItem(value: 30, child: Text('30 s')),
-                DropdownMenuItem(value: 60, child: Text('60 s')),
-                DropdownMenuItem(value: 120, child: Text('2 min')),
-              ],
-              onChanged: (v) {
-                if (v != null) c.setClipboardClearSeconds(v);
-              },
-            ),
-          ),
-          ListTile(
-            key: const Key('capture-protection-tile'),
-            leading: const Icon(Icons.visibility_off_outlined),
-            title: const Text('Hide window from screen capture'),
-            subtitle: const Text('Blocks most screenshots and screen shares on Windows 10 2004+.'),
-            trailing: Switch(
-              value: c.hideFromCapture,
-              onChanged: (v) => c.setHideFromCapture(v),
-            ),
-          ),
-          ListTile(
-            key: const Key('expiry-reminders-tile'),
-            leading: const Icon(Icons.notifications_active_outlined),
-            title: const Text('Expiry reminders'),
-            subtitle: const Text('Local Windows notifications when documents or secrets are due soon.'),
-            trailing: Switch(
-              value: c.expiryReminders,
-              onChanged: (v) => c.setExpiryReminders(v),
-            ),
-          ),
-          if (c.expiryReminders)
-            ListTile(
-              key: const Key('notification-titles-tile'),
-              leading: const Icon(Icons.title),
-              title: const Text('Show item titles in reminders'),
-              subtitle: const Text('Off: reminders only say how many items are due soon.'),
-              trailing: Switch(
-                value: c.notificationTitles,
-                onChanged: (v) => c.setNotificationTitles(v),
-              ),
-            ),
-          ListTile(
-            key: const Key('tray-tile'),
-            leading: const Icon(Icons.minimize_outlined),
-            title: const Text('Keep running in the tray'),
-            subtitle: const Text('Closing the window hides Jidar in the notification area and locks the vault.'),
-            trailing: Switch(
-              value: c.trayEnabled,
-              onChanged: (v) => c.setTrayEnabled(v),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text('Backup', style: theme.textTheme.titleMedium),
-          ListTile(
-            key: const Key('backup-now'),
-            leading: const Icon(Icons.archive_outlined),
-            title: const Text('Backup now'),
-            subtitle: const Text('Write one encrypted backup file to any location'),
-            onTap: () => _backupNow(context),
-          ),
-          ListTile(
-            key: const Key('verify-backup'),
-            leading: const Icon(Icons.verified_outlined),
-            title: const Text('Verify backup'),
-            subtitle: const Text('Check every hash without restoring'),
-            onTap: () => _verifyBackup(context),
-          ),
-          ListTile(
-            key: const Key('restore-backup'),
-            leading: const Icon(Icons.settings_backup_restore),
-            title: const Text('Restore from backup'),
-            subtitle: const Text('Restore into an empty folder'),
-            onTap: () => _restoreBackup(context),
-          ),
-          const SizedBox(height: 12),
-          Text('Appearance', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          SegmentedButton<ThemeMode>(
-            key: const Key('appearance-control'),
-            segments: const [
-              ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
-              ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode)),
-              ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode)),
-            ],
-            selected: {c.appearance},
-            onSelectionChanged: (set) => c.setAppearance(set.first),
-          ),
-          const SizedBox(height: 16),
-          Text('Auto-lock after inactivity', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<int>(
-            key: const Key('autolock-dropdown'),
-            initialValue: c.autoLockSeconds,
-            items: const [
-              DropdownMenuItem(value: 60, child: Text('1 minute')),
-              DropdownMenuItem(value: 300, child: Text('5 minutes')),
-              DropdownMenuItem(value: 900, child: Text('15 minutes')),
-              DropdownMenuItem(value: 1800, child: Text('30 minutes')),
-              DropdownMenuItem(value: 0, child: Text('Never')),
-            ],
-            onChanged: (v) {
-              if (v != null) c.setAutoLockSeconds(v);
-            },
-          ),
-          const SizedBox(height: 12),
-          Text('About', style: theme.textTheme.titleMedium),
-          ListTile(
-            key: const Key('about-tile'),
-            leading: const Icon(Icons.info_outline),
-            title: const Text('About Jidar'),
-            subtitle: Text('Version $kJidarVersion — offline-first personal security vault'),
-            onTap: () => _showAbout(context),
-          ),
-          ListTile(
-            key: const Key('shortcuts-tile'),
-            leading: const Icon(Icons.keyboard_outlined),
-            title: const Text('Keyboard shortcuts'),
-            subtitle: const Text('Ctrl+K quick open · Ctrl+L lock the vault'),
-            onTap: () => _showShortcuts(context),
-          ),
+          const SizedBox(height: jidarSectionGap),
         ],
-      ),
+        _SettingsGroup(
+          title: 'Vault',
+          children: [
+            ListTile(
+              leading: const _IconBadge(icon: Icons.lock_outline),
+              title: const Text('Lock now'),
+              onTap: () => c.lock(),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const _IconBadge(icon: Icons.password_outlined),
+              title: const Text('Change passphrase'),
+              onTap: () => _changePassphrase(context),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('rotate-recovery'),
+              leading: const _IconBadge(icon: Icons.autorenew),
+              title: const Text('Replace recovery phrase'),
+              subtitle: _mutedText(
+                theme,
+                'Issues a new 24-word phrase. The old phrase stops working.',
+              ),
+              onTap: () => _rotateRecovery(context),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: 'Links',
+          children: [
+            ListTile(
+              key: const Key('fetch-link-metadata'),
+              leading: const _IconBadge(icon: Icons.travel_explore_outlined),
+              title: const Text('Fetch link metadata online'),
+              subtitle: _mutedText(
+                theme,
+                'Looks up titles, descriptions and thumbnails for saved links. '
+                    'Off means links stay local and pending.',
+              ),
+              trailing: Switch(
+                value: c.fetchLinkMetadata,
+                onChanged: (v) => c.setFetchLinkMetadata(v),
+              ),
+              onTap: () => c.setFetchLinkMetadata(!c.fetchLinkMetadata),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: Platform.isAndroid ? 'Protection on this device' : 'Protection on this PC',
+          children: [
+            ListTile(
+              key: const Key('hello-tile'),
+              leading: const _IconBadge(icon: Icons.fingerprint),
+              title: Text('Unlock with ${c.biometricLabel}'),
+              subtitle: _mutedText(
+                theme,
+                !c.biometricSupported
+                    ? 'Available on Windows and Android only.'
+                    : c.helloEnrolled
+                        ? 'Enrolled. Your passphrase and recovery phrase still work.'
+                        : Platform.isAndroid
+                            ? 'Use your fingerprint or face, backed by the Android Keystore, to unlock this vault.'
+                            : 'Use Windows Hello (PIN, fingerprint or face) to unlock this vault on this PC.',
+              ),
+              trailing: !c.biometricSupported
+                  ? null
+                  : TextButton(
+                      key: Key(c.helloEnrolled ? 'hello-disable' : 'hello-enable'),
+                      onPressed: () async {
+                        if (c.helloEnrolled) {
+                          await c.disableHello();
+                          if (context.mounted) _toast(context, '${c.biometricLabel} removed.');
+                        } else {
+                          final error = await c.enrollHello();
+                          if (context.mounted) {
+                            _toast(context, error ?? '${c.biometricLabel} enabled.');
+                          }
+                        }
+                      },
+                      child: Text(c.helloEnrolled ? 'Disable' : 'Enable'),
+                    ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('clipboard-clear-tile'),
+              leading: const _IconBadge(icon: Icons.content_paste_off_outlined),
+              title: const Text('Clear clipboard after copy'),
+              subtitle: _mutedText(
+                theme,
+                'Clears only if the clipboard still holds what Jidar copied.',
+              ),
+              trailing: DropdownButton<int>(
+                key: const Key('clipboard-clear-seconds'),
+                value: c.clipboardClearSeconds,
+                underline: const SizedBox.shrink(),
+                dropdownColor: tokens.card,
+                borderRadius: BorderRadius.circular(jidarRadiusMd),
+                icon: Icon(Icons.expand_more, size: 18, color: theme.colorScheme.onSurfaceVariant),
+                style: dropdownStyle,
+                items: const [
+                  DropdownMenuItem(value: 0, child: Text('Never')),
+                  DropdownMenuItem(value: 30, child: Text('30 s')),
+                  DropdownMenuItem(value: 60, child: Text('60 s')),
+                  DropdownMenuItem(value: 120, child: Text('2 min')),
+                ],
+                onChanged: (v) {
+                  if (v != null) c.setClipboardClearSeconds(v);
+                },
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('capture-protection-tile'),
+              leading: const _IconBadge(icon: Icons.visibility_off_outlined),
+              title: const Text('Hide window from screen capture'),
+              subtitle: _mutedText(
+                theme,
+                'Blocks most screenshots and screen shares on Windows 10 2004+.',
+              ),
+              trailing: Switch(
+                value: c.hideFromCapture,
+                onChanged: (v) => c.setHideFromCapture(v),
+              ),
+              onTap: () => c.setHideFromCapture(!c.hideFromCapture),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('expiry-reminders-tile'),
+              leading: const _IconBadge(icon: Icons.notifications_active_outlined),
+              title: const Text('Expiry reminders'),
+              subtitle: _mutedText(
+                theme,
+                'Local Windows notifications when documents or secrets are due soon.',
+              ),
+              trailing: Switch(
+                value: c.expiryReminders,
+                onChanged: (v) => c.setExpiryReminders(v),
+              ),
+              onTap: () => c.setExpiryReminders(!c.expiryReminders),
+            ),
+            if (c.expiryReminders) ...[
+              const Divider(height: 1),
+              ListTile(
+                key: const Key('notification-titles-tile'),
+                leading: const _IconBadge(icon: Icons.title),
+                title: const Text('Show item titles in reminders'),
+                subtitle: _mutedText(theme, 'Off: reminders only say how many items are due soon.'),
+                trailing: Switch(
+                  value: c.notificationTitles,
+                  onChanged: (v) => c.setNotificationTitles(v),
+                ),
+                onTap: () => c.setNotificationTitles(!c.notificationTitles),
+              ),
+            ],
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('tray-tile'),
+              leading: const _IconBadge(icon: Icons.minimize_outlined),
+              title: const Text('Keep running in the tray'),
+              subtitle: _mutedText(
+                theme,
+                'Closing the window hides Jidar in the notification area and locks the vault.',
+              ),
+              trailing: Switch(
+                value: c.trayEnabled,
+                onChanged: (v) => c.setTrayEnabled(v),
+              ),
+              onTap: () => c.setTrayEnabled(!c.trayEnabled),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: 'Backup',
+          children: [
+            ListTile(
+              key: const Key('backup-now'),
+              leading: const _IconBadge(icon: Icons.archive_outlined),
+              title: const Text('Backup now'),
+              subtitle: _mutedText(theme, 'Write one encrypted backup file to any location'),
+              onTap: () => _backupNow(context),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('verify-backup'),
+              leading: const _IconBadge(icon: Icons.verified_outlined),
+              title: const Text('Verify backup'),
+              subtitle: _mutedText(theme, 'Check every hash without restoring'),
+              onTap: () => _verifyBackup(context),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('restore-backup'),
+              leading: const _IconBadge(icon: Icons.settings_backup_restore),
+              title: const Text('Restore from backup'),
+              subtitle: _mutedText(theme, 'Restore into an empty folder'),
+              onTap: () => _restoreBackup(context),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: 'Appearance',
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Theme', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 10),
+                  SegmentedButton<ThemeMode>(
+                    key: const Key('appearance-control'),
+                    segments: const [
+                      ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
+                      ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode)),
+                      ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode)),
+                    ],
+                    selected: {c.appearance},
+                    onSelectionChanged: (set) => c.setAppearance(set.first),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Auto-lock after inactivity', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    key: const Key('autolock-dropdown'),
+                    initialValue: c.autoLockSeconds,
+                    items: const [
+                      DropdownMenuItem(value: 60, child: Text('1 minute')),
+                      DropdownMenuItem(value: 300, child: Text('5 minutes')),
+                      DropdownMenuItem(value: 900, child: Text('15 minutes')),
+                      DropdownMenuItem(value: 1800, child: Text('30 minutes')),
+                      DropdownMenuItem(value: 0, child: Text('Never')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) c.setAutoLockSeconds(v);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: 'About',
+          children: [
+            ListTile(
+              key: const Key('about-tile'),
+              leading: const _IconBadge(icon: Icons.info_outline),
+              title: const Text('About Jidar'),
+              subtitle: _mutedText(theme, 'Version $kJidarVersion — offline-first personal security vault'),
+              onTap: () => _showAbout(context),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const Key('shortcuts-tile'),
+              leading: const _IconBadge(icon: Icons.keyboard_outlined),
+              title: const Text('Keyboard shortcuts'),
+              subtitle: _mutedText(theme, 'Ctrl+K quick open · Ctrl+L lock the vault'),
+              onTap: () => _showShortcuts(context),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
     );
   }
 
@@ -3445,114 +3689,160 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = JidarTokens.of(context);
+    final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final c = controller;
     return Material(
-      color: theme.colorScheme.surfaceContainerLow,
-      child: SizedBox(
-        width: 264,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
+      color: tokens.sidebar,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(right: BorderSide(color: tokens.sidebarBorder)),
+        ),
+        child: SizedBox(
+          width: 268,
+          child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
           child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Icon(Icons.shield_outlined, color: theme.colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(child: Text('Jidar', style: theme.textTheme.titleMedium)),
-                IconButton(
-                  tooltip: 'Lock vault',
-                  icon: const Icon(Icons.lock_outline),
-                  onPressed: onLock,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Expanded(child: Text('Collections', style: theme.textTheme.labelLarge)),
-                IconButton(
-                  key: const Key('new-collection-button'),
-                  tooltip: 'New collection',
-                  icon: const Icon(Icons.add),
-                  onPressed: () => _createCollection(context),
-                ),
-              ],
-            ),
-          ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 200),
-            child: ListView(
-              key: const Key('collection-list'),
-              shrinkWrap: true,
-              children: [
-                for (final collection in c.collections)
-                  ListTile(
-                    key: Key('collection-${collection.name}'),
-                    dense: true,
-                    selected: c.currentCollection?.id == collection.id,
-                    leading: CircleAvatar(
-                      radius: 14,
-                      backgroundColor: jidarColour(collection.colour),
-                      child: Icon(
-                        jidarIcon(collection.icon),
-                        size: 15,
-                        color: onJidarColour(jidarColour(collection.colour)),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  children: [
+                    const JidarBrandMark(size: 34),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Jidar',
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                          fontSize: 18,
+                        ),
                       ),
                     ),
-                    title: Text(collection.name, overflow: TextOverflow.ellipsis),
-                    onTap: () => c.selectCollection(collection.id),
-                    trailing: PopupMenuButton<String>(
-                      onSelected: (action) {
-                        if (action == 'rename') _renameCollection(context, collection);
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'rename', child: Text('Rename')),
-                      ],
+                    IconButton(
+                      tooltip: 'Lock vault',
+                      icon: const Icon(Icons.lock_outline, size: 20),
+                      onPressed: onLock,
                     ),
-                  ),
-              ],
-            ),
-          ),
-          const Divider(height: 24),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.zero,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
-                  _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
-                  _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
-                  _navItem(context, VaultSection.documents, Icons.badge_outlined, 'Documents'),
-                  _navItem(context, VaultSection.links, Icons.link_outlined, 'Links'),
-                  _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
-                  _navItem(context, VaultSection.smart, Icons.filter_alt_outlined, 'Smart folders'),
-                  _navItem(context, VaultSection.recent, Icons.history, 'Recently added'),
-                  _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
-                  _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
-                  _navItem(context, VaultSection.search, Icons.search, 'Search'),
-                  const SizedBox(height: 8),
-                  _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
-                ],
+                  ],
+                ),
               ),
-            ),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 6, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Collections',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.9,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('new-collection-button'),
+                      tooltip: 'New collection',
+                      icon: const Icon(Icons.add, size: 20),
+                      onPressed: () => _createCollection(context),
+                    ),
+                  ],
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 260),
+                child: ListView(
+                  key: const Key('collection-list'),
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    for (final collection in c.collections)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 1),
+                        child: ListTile(
+                          key: Key('collection-${collection.name}'),
+                          dense: true,
+                          visualDensity: VisualDensity.compact,
+                          selected: c.currentCollection?.id == collection.id,
+                          leading: CircleAvatar(
+                            radius: 13,
+                            backgroundColor: jidarColour(collection.colour),
+                            child: Icon(
+                              jidarIcon(collection.icon),
+                              size: 14,
+                              color: onJidarColour(jidarColour(collection.colour)),
+                            ),
+                          ),
+                          title: Text(collection.name, overflow: TextOverflow.ellipsis),
+                          onTap: () => c.selectCollection(collection.id),
+                          trailing: PopupMenuButton<String>(
+                            icon: Icon(
+                              Icons.more_horiz,
+                              size: 18,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            onSelected: (action) {
+                              if (action == 'rename') _renameCollection(context, collection);
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 'rename', child: Text('Rename')),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Divider(height: 20, color: tokens.sidebarBorder),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _navItem(context, VaultSection.files, Icons.folder_outlined, 'Files'),
+                      _navItem(context, VaultSection.notes, Icons.sticky_note_2_outlined, 'Notes'),
+                      _navItem(context, VaultSection.secrets, Icons.key_outlined, 'Secrets'),
+                      _navItem(context, VaultSection.documents, Icons.badge_outlined, 'Documents'),
+                      _navItem(context, VaultSection.links, Icons.link_outlined, 'Links'),
+                      _navItem(context, VaultSection.expiring, Icons.event_outlined, 'Expiring soon'),
+                      _navItem(context, VaultSection.smart, Icons.filter_alt_outlined, 'Smart folders'),
+                      _navItem(context, VaultSection.recent, Icons.history, 'Recently added'),
+                      _navItem(context, VaultSection.favourites, Icons.star_outline, 'Favourites'),
+                      _navItem(context, VaultSection.deleted, Icons.delete_outline, 'Recently deleted'),
+                      _navItem(context, VaultSection.search, Icons.search, 'Search'),
+                      const SizedBox(height: 6),
+                      _navItem(context, VaultSection.settings, Icons.settings_outlined, 'Settings'),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Divider(height: 20, color: tokens.sidebarBorder),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: ListTile(
+                  key: const Key('quick-theme-toggle'),
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  leading: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 19),
+                  title: Text(isDark ? 'Switch to light mode' : 'Switch to dark mode'),
+                  onTap: () => controller.toggleAppearance(theme.brightness),
+                ),
+              ),
+            ],
           ),
-          const Divider(height: 24),
-          ListTile(
-            key: const Key('quick-theme-toggle'),
-            dense: true,
-            leading: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 20),
-            title: Text(isDark ? 'Switch to light mode' : 'Switch to dark mode'),
-            onTap: () => controller.toggleAppearance(theme.brightness),
-          ),
-        ],
           ),
         ),
       ),
@@ -3561,13 +3851,17 @@ class _Sidebar extends StatelessWidget {
 
   Widget _navItem(BuildContext context, VaultSection section, IconData icon, String label) {
     final selected = controller.section == section;
-    return ListTile(
-      key: Key('section-${section.name}'),
-      dense: true,
-      selected: selected,
-      leading: Icon(icon, size: 20),
-      title: Text(label),
-      onTap: () => controller.selectSection(section),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: ListTile(
+        key: Key('section-${section.name}'),
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        selected: selected,
+        leading: Icon(icon, size: 19),
+        title: Text(label),
+        onTap: () => controller.selectSection(section),
+      ),
     );
   }
 
@@ -3871,10 +4165,11 @@ class _NoteEditorState extends State<_NoteEditor> {
                 child: _preview
                     ? Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.all(8),
+                        padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainerLow,
                           border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-                          borderRadius: BorderRadius.circular(4),
+                          borderRadius: BorderRadius.circular(jidarRadiusMd),
                         ),
                         child: SingleChildScrollView(child: buildMarkdown(context, _body.text)),
                       )
@@ -3908,6 +4203,199 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 }
 
+class _PageHeader extends StatelessWidget {
+  const _PageHeader({required this.title, this.subtitle, this.actions = const []});
+
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: theme.textTheme.headlineSmall),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle!,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          for (final action in actions) action,
+        ],
+      ),
+    );
+  }
+}
+
+class _IconBadge extends StatelessWidget {
+  const _IconBadge({required this.icon, this.size = 38});
+
+  final IconData icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = JidarTokens.of(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: tokens.badgeBackground,
+        borderRadius: BorderRadius.circular(jidarRadiusMd - 2),
+        border: Border.all(color: tokens.cardBorder),
+      ),
+      alignment: Alignment.center,
+      child: Icon(icon, size: size * 0.52, color: tokens.badgeForeground),
+    );
+  }
+}
+
+class _HoverCard extends StatefulWidget {
+  const _HoverCard({super.key, required this.child, this.onTap});
+
+  final Widget child;
+  final VoidCallback? onTap;
+
+  @override
+  State<_HoverCard> createState() => _HoverCardState();
+}
+
+class _HoverCardState extends State<_HoverCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = JidarTokens.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: _hovered ? tokens.hoverSurface : tokens.card,
+          borderRadius: BorderRadius.circular(jidarRadiusLg),
+          border: Border.all(color: _hovered ? tokens.cardHoverBorder : tokens.cardBorder),
+          boxShadow: [
+            BoxShadow(
+              color: tokens.cardShadow,
+              blurRadius: _hovered ? 20 : 10,
+              offset: Offset(0, _hovered ? 8 : 3),
+              spreadRadius: _hovered ? -4 : -2,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(jidarRadiusLg),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: widget.onTap,
+              child: widget.child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DropdownPill extends StatelessWidget {
+  const _DropdownPill({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = JidarTokens.of(context);
+    return Container(
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: tokens.card,
+        borderRadius: BorderRadius.circular(jidarRadiusMd),
+        border: Border.all(color: tokens.cardBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [child],
+      ),
+    );
+  }
+}
+
+class _SettingsGroup extends StatelessWidget {
+  const _SettingsGroup({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = JidarTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              title,
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.8,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Material(
+            color: tokens.card,
+            elevation: 1,
+            shadowColor: tokens.cardShadow,
+            surfaceTintColor: jidarTransparent,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(jidarRadiusLg),
+              side: BorderSide(color: tokens.cardBorder),
+            ),
+            child: Column(children: children),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _mutedText(ThemeData theme, String text, {int? maxLines}) {
+  return Text(
+    text,
+    maxLines: maxLines,
+    overflow: maxLines == null ? null : TextOverflow.ellipsis,
+    style: theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    ),
+  );
+}
+
 class _EmptyState extends StatelessWidget {
   const _EmptyState({required this.icon, required this.title, required this.hint});
 
@@ -3918,15 +4406,26 @@ class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = JidarTokens.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 48, color: theme.colorScheme.primary),
-            const SizedBox(height: 12),
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: tokens.badgeBackground,
+                shape: BoxShape.circle,
+                border: Border.all(color: tokens.cardBorder),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: 28, color: tokens.badgeForeground),
+            ),
+            const SizedBox(height: 14),
             Text(title, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
             if (hint.isNotEmpty) ...[
               const SizedBox(height: 6),
@@ -3954,10 +4453,14 @@ class _ActivityBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Material(
-      color: theme.colorScheme.secondaryContainer,
+    final tokens = JidarTokens.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.secondaryContainer,
+        border: Border(bottom: BorderSide(color: tokens.sidebarBorder)),
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
         child: Row(
           children: [
             const SizedBox(
@@ -3969,8 +4472,10 @@ class _ActivityBanner extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: theme.colorScheme.onSecondaryContainer),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSecondaryContainer,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ],
@@ -3989,17 +4494,26 @@ class _ShortcutRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = JidarTokens.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(6),
+              color: tokens.keycapBackground,
+              borderRadius: BorderRadius.circular(jidarRadiusSm),
+              border: Border.all(color: tokens.keycapBorder),
             ),
-            child: Text(keys, style: theme.textTheme.labelMedium),
+            child: Text(
+              keys,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(child: Text(action, style: theme.textTheme.bodyMedium)),
