@@ -9,6 +9,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../file_grid_card.dart';
+import '../file_thumbnails.dart';
 import '../models.dart';
 import '../platform/platform_bridge.dart';
 import '../previews.dart';
@@ -18,9 +20,10 @@ import '../version.dart';
 import '../widgets/brand.dart';
 
 class VaultShell extends StatefulWidget {
-  const VaultShell({super.key, required this.controller});
+  const VaultShell({super.key, required this.controller, this.thumbnailGenerator});
 
   final VaultController controller;
+  final ThumbnailGenerator? thumbnailGenerator;
 
   @override
   State<VaultShell> createState() => _VaultShellState();
@@ -31,6 +34,7 @@ class _VaultShellState extends State<VaultShell> {
   String _tagFilter = '';
   String _linkKindFilter = '';
   bool _dragging = false;
+  late final ThumbnailService _thumbnails;
   bool _helloBusy = false;
   final TextEditingController _documentSearchCtrl = TextEditingController();
   final TextEditingController _secretSearchCtrl = TextEditingController();
@@ -39,7 +43,19 @@ class _VaultShellState extends State<VaultShell> {
   bool _sharedDialogOpen = false;
 
   @override
+  void initState() {
+    super.initState();
+    _thumbnails = ThumbnailService(
+      readPersisted: c.readFileThumbnail,
+      persist: c.saveFileThumbnail,
+      readSource: c.readFile,
+      generator: widget.thumbnailGenerator,
+    );
+  }
+
+  @override
   void dispose() {
+    _thumbnails.dispose();
     _documentSearchCtrl.dispose();
     _secretSearchCtrl.dispose();
     super.dispose();
@@ -485,19 +501,27 @@ class _VaultShellState extends State<VaultShell> {
                     )
                   : c.viewMode == ItemViewMode.list
                       ? ListView.separated(
+                          key: const Key('file-list'),
                           itemCount: files.length,
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (context, i) => _fileTile(context, files[i]),
                         )
                       : GridView.builder(
+                          key: const Key('file-grid'),
+                          padding: const EdgeInsets.only(bottom: 8),
                           gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 220,
-                            mainAxisExtent: 152,
+                            maxCrossAxisExtent: 236,
+                            childAspectRatio: 0.84,
                             crossAxisSpacing: 14,
                             mainAxisSpacing: 14,
                           ),
                           itemCount: files.length,
-                          itemBuilder: (context, i) => _fileCard(context, files[i]),
+                          itemBuilder: (context, i) => FileGridCard(
+                            key: ValueKey('file-card-${files[i].id}'),
+                            file: files[i],
+                            thumbnails: _thumbnails,
+                            onTap: () => _previewFile(context, files[i]),
+                          ),
                         ),
             ),
           ],
@@ -653,31 +677,6 @@ class _VaultShellState extends State<VaultShell> {
           PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
           PopupMenuItem(value: 'delete', child: Text('Delete')),
         ],
-      ),
-    );
-  }
-
-  Widget _fileCard(BuildContext context, VaultFile file) {
-    final theme = Theme.of(context);
-    return _HoverCard(
-      onTap: () => _previewFile(context, file),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _IconBadge(icon: _iconFor(file), size: 40),
-            const Spacer(),
-            Text(
-              file.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 2),
-            Text(formatBytes(file.sizeBytes), style: theme.textTheme.bodySmall),
-          ],
-        ),
       ),
     );
   }
@@ -4753,14 +4752,14 @@ class _PageHeader extends StatelessWidget {
 }
 
 class _IconBadge extends StatelessWidget {
-  const _IconBadge({required this.icon, this.size = 38});
+  const _IconBadge({required this.icon});
 
   final IconData icon;
-  final double size;
 
   @override
   Widget build(BuildContext context) {
     final tokens = JidarTokens.of(context);
+    const size = 38.0;
     return Container(
       width: size,
       height: size,

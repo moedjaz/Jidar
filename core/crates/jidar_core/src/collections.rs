@@ -164,6 +164,17 @@ impl Session {
         }
         {
             let mut stmt = conn
+                .prepare("SELECT thumbnail_blob_id FROM files WHERE collection_id = ?1 AND thumbnail_blob_id IS NOT NULL")
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![id], |r| r.get::<_, String>(0))
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            for row in rows {
+                blob_ids.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+            }
+        }
+        {
+            let mut stmt = conn
                 .prepare("SELECT thumbnail_blob_id FROM links WHERE collection_id = ?1 AND thumbnail_blob_id IS NOT NULL")
                 .map_err(|e| JidarError::Storage(e.to_string()))?;
             let rows = stmt
