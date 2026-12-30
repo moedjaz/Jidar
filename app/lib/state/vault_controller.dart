@@ -105,6 +105,14 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   String? _lastExpiryNotice;
   List<SearchResult> _searchHits = [];
   StorageUsage? _usage;
+  int _loadGeneration = 0;
+  int _globalSearchSeq = 0;
+
+  int _requiredHandle() {
+    final handle = _handle;
+    if (handle == null) throw StateError('vault is locked');
+    return handle;
+  }
 
   VaultSection _section = VaultSection.files;
   ItemViewMode _viewMode = ItemViewMode.list;
@@ -243,7 +251,11 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     setAppearance(current == Brightness.dark ? ThemeMode.light : ThemeMode.dark);
   }
 
-  void setAutoLockSeconds(int seconds) {
+  Future<void> setAutoLockSeconds(int seconds) async {
+    final handle = _handle;
+    if (handle != null) {
+      await backend.setSetting(handle, 'auto_lock_seconds', '$seconds');
+    }
     autoLockSeconds = seconds;
     _resetAutoLock();
     notifyListeners();
@@ -269,15 +281,25 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> unlock(String passphrase) async {
+  Future<bool> unlock(String passphrase) => _unlockWith(() => backend.unlock(vaultPath, passphrase));
+
+  Future<bool> unlockWithRecovery(String phrase) =>
+      _unlockWith(() => backend.unlockWithRecovery(vaultPath, phrase));
+
+  /// Opens one session at a time; extra submit events while an unlock is in
+  /// flight are ignored instead of opening (and leaking) a second handle.
+  Future<bool> _unlockWith(Future<int> Function() openSession) async {
+    if (_busy) return false;
     _busy = true;
     _error = null;
     notifyListeners();
+    int? opened;
     try {
-      _handle = await backend.unlock(vaultPath, passphrase);
-      await _afterUnlock();
+      opened = await openSession();
+      await _attachSession(opened);
       return true;
     } catch (e) {
+      await _clearUnlockedState(extraHandle: opened);
       _error = friendlyError(e);
       _busy = false;
       notifyListeners();
@@ -285,29 +307,25 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> unlockWithRecovery(String phrase) async {
-    _busy = true;
-    _error = null;
-    notifyListeners();
-    try {
-      _handle = await backend.unlockWithRecovery(vaultPath, phrase);
-      await _afterUnlock();
-      return true;
-    } catch (e) {
-      _error = friendlyError(e);
-      _busy = false;
-      notifyListeners();
-      return false;
+  Future<void> _attachSession(int handle) async {
+    final previous = _handle;
+    if (previous != null && previous != handle) {
+      try {
+        await backend.lock(previous);
+      } catch (_) {}
     }
+    _handle = handle;
+    await _afterUnlock();
   }
 
   Future<void> _afterUnlock() async {
+    final handle = _requiredHandle();
     _onboarding = false;
     _section = VaultSection.files;
-    _collections = await seedPrebuiltCollections(backend, _handle!);
+    _collections = await seedPrebuiltCollections(backend, handle);
     _current = _collections.isEmpty ? null : _collections.first;
     await _loadCurrent();
-    _unlockedWithRecovery = await backend.sessionUnlockedWithRecovery(_handle!);
+    _unlockedWithRecovery = await backend.sessionUnlockedWithRecovery(handle);
     if (Platform.isAndroid) {
       // A shared URL is untrusted input: hold it for confirmation, never save
       // or fetch it automatically.
@@ -350,13 +368,20 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Saves the link shared from another app after the user confirmed it.
-  Future<void> acceptSharedLink() async {
+  Future<String?> acceptSharedLink() async {
     final link = _pendingSharedLink;
     _pendingSharedLink = null;
-    if (link != null && link.isNotEmpty && _current != null) {
-      await addLink(link, enrich: false);
+    if (link == null || link.isEmpty) {
+      notifyListeners();
+      return null;
     }
+    if (_current == null) {
+      notifyListeners();
+      return 'Select a collection before saving shared links.';
+    }
+    final error = await addLink(link, enrich: false);
     notifyListeners();
+    return error;
   }
 
   /// Discards a link shared from another app.
@@ -367,8 +392,19 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> lock() async {
     final handle = _handle;
-    _autoLockTimer?.cancel();
+    _loadGeneration++;
+    _clearSessionFields();
+    notifyListeners();
     await _clearClipboardIfOurs();
+    if (handle != null) {
+      try {
+        await backend.lock(handle);
+      } catch (_) {}
+    }
+  }
+
+  void _clearSessionFields() {
+    _autoLockTimer?.cancel();
     _pendingSharedLink = null;
     _unlockedWithRecovery = false;
     _handle = null;
@@ -381,6 +417,9 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     _secrets = [];
     _deletedSecrets = [];
     _itemTags = [];
+    _documents = [];
+    _deletedDocuments = [];
+    _expiringItems = [];
     _links = [];
     _deletedLinks = [];
     _linkThumbnails.clear();
@@ -397,9 +436,17 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     _globalFavouritesOnly = false;
     _folders = [];
     _favourites = [];
+    _tags = [];
+    _noteTags = [];
     _searchHits = [];
     _usage = null;
     _error = null;
+  }
+
+  Future<void> _clearUnlockedState({int? extraHandle}) async {
+    final handle = _handle ?? extraHandle;
+    _loadGeneration++;
+    _clearSessionFields();
     notifyListeners();
     if (handle != null) {
       try {
@@ -437,7 +484,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> refresh() async {
     if (_handle == null) return;
-    _collections = await backend.listCollections(_handle!);
+    _collections = await backend.listCollections(_requiredHandle());
     if (_current != null) {
       _current = _collections.where((c) => c.id == _current!.id).firstOrNull ?? (_collections.firstOrNull);
     }
@@ -448,47 +495,117 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _loadCurrent() async {
     final handle = _handle;
     final collection = _current;
+    final generation = ++_loadGeneration;
     if (handle == null || collection == null) {
       _files = [];
       _notes = [];
+      _deletedFiles = [];
+      _deletedNotes = [];
       _folders = [];
       _favourites = [];
+      _secrets = [];
+      _deletedSecrets = [];
+      _itemTags = [];
+      _documents = [];
+      _deletedDocuments = [];
+      _expiringItems = [];
+      _links = [];
+      _deletedLinks = [];
+      _linkThumbnails.clear();
+      _smartFolders = [];
+      _recentItems = [];
+      _tags = [];
+      _noteTags = [];
       _usage = null;
       return;
     }
-    _files = await backend.listFiles(handle, collection.id);
-    _notes = await backend.listNotes(handle, collection.id);
-    _deletedFiles = await backend.listFiles(handle, collection.id, includeDeleted: true)
-        .then((all) => all.where((f) => f.isDeleted).toList());
-    _deletedNotes = await backend.listNotes(handle, collection.id, includeDeleted: true)
-        .then((all) => all.where((n) => n.isDeleted).toList());
-    _folders = await backend.listFolders(handle, collection.id);
-    _favourites = await backend.listFavourites(handle, collection.id);
-    _secrets = await backend.listSecrets(handle, collection.id);
-    _deletedSecrets = await backend.listSecrets(handle, collection.id, includeDeleted: true).then((all) => all.where((s) => s.isDeleted).toList());
-    _itemTags = await backend.listItemTags(handle, collection.id);
-    _documents = await backend.listDocuments(handle, collection.id);
-    _deletedDocuments = await backend.listDocuments(handle, collection.id, includeDeleted: true).then((all) => all.where((d) => d.isDeleted).toList());
-    _expiringItems = await backend.expiringItems(handle, collection.id, 30);
-    _links = await backend.listLinks(handle, collection.id);
-    _deletedLinks = await backend.listLinks(handle, collection.id, includeDeleted: true)
-        .then((all) => all.where((l) => l.isDeleted).toList());
-    _fetchLinkMetadata = (await backend.getSetting(handle, 'fetch_link_metadata', 'true')) != 'false';
-    _smartFolders = await backend.listSmartFolders(handle, collection.id);
-    _recentItems = await backend.recentItems(handle, 40);
-    _tags = await backend.listTags(handle, collection.id);
-    _noteTags = await backend.listNoteTags(handle, collection.id);
-    _usage = await backend.storageUsage(handle, collection.id);
-    _clipboardClearSeconds =
-        int.tryParse(await backend.getSetting(handle, 'clipboard_clear_seconds', '30')) ?? 30;
-    _hideFromCapture = (await backend.getSetting(handle, 'hide_from_capture', 'true')) != 'false';
-    _notificationTitles =
-        (await backend.getSetting(handle, 'notification_titles', 'false')) == 'true';
-    _expiryReminders = (await backend.getSetting(handle, 'expiry_reminders', 'true')) != 'false';
-    _trayEnabled = (await backend.getSetting(handle, 'tray_enabled', 'false')) == 'true';
-    await PlatformBridge.setCaptureProtection(_hideFromCapture);
-    await PlatformBridge.setTrayEnabled(_trayEnabled);
-    await _maybeNotifyExpiry();
+    try {
+      final files = await backend.listFiles(handle, collection.id);
+      final notes = await backend.listNotes(handle, collection.id);
+      final deletedFiles = await backend
+          .listFiles(handle, collection.id, includeDeleted: true)
+          .then((all) => all.where((f) => f.isDeleted).toList());
+      final deletedNotes = await backend
+          .listNotes(handle, collection.id, includeDeleted: true)
+          .then((all) => all.where((n) => n.isDeleted).toList());
+      final folders = await backend.listFolders(handle, collection.id);
+      final favourites = await backend.listFavourites(handle, collection.id);
+      final secrets = await backend.listSecrets(handle, collection.id);
+      final deletedSecrets = await backend
+          .listSecrets(handle, collection.id, includeDeleted: true)
+          .then((all) => all.where((s) => s.isDeleted).toList());
+      final itemTags = await backend.listItemTags(handle, collection.id);
+      final documents = await backend.listDocuments(handle, collection.id);
+      final deletedDocuments = await backend
+          .listDocuments(handle, collection.id, includeDeleted: true)
+          .then((all) => all.where((d) => d.isDeleted).toList());
+      final expiringItems = await backend.expiringItems(handle, collection.id, 30);
+      final links = await backend.listLinks(handle, collection.id);
+      final deletedLinks = await backend
+          .listLinks(handle, collection.id, includeDeleted: true)
+          .then((all) => all.where((l) => l.isDeleted).toList());
+      final fetchLinkMetadata =
+          (await backend.getSetting(handle, 'fetch_link_metadata', 'true')) != 'false';
+      final smartFolders = await backend.listSmartFolders(handle, collection.id);
+      final recentItems = await backend.recentItems(handle, 40);
+      final tags = await backend.listTags(handle, collection.id);
+      final noteTags = await backend.listNoteTags(handle, collection.id);
+      final usage = await backend.storageUsage(handle, collection.id);
+      final clipboardClearSeconds =
+          int.tryParse(await backend.getSetting(handle, 'clipboard_clear_seconds', '30')) ?? 30;
+      final hideFromCapture =
+          (await backend.getSetting(handle, 'hide_from_capture', 'true')) != 'false';
+      final notificationTitles =
+          (await backend.getSetting(handle, 'notification_titles', 'false')) == 'true';
+      final expiryReminders =
+          (await backend.getSetting(handle, 'expiry_reminders', 'true')) != 'false';
+      final trayEnabled = (await backend.getSetting(handle, 'tray_enabled', 'false')) == 'true';
+      final storedAutoLock =
+          int.tryParse(await backend.getSetting(handle, 'auto_lock_seconds', ''));
+
+      if (_handle != handle ||
+          _current?.id != collection.id ||
+          generation != _loadGeneration) {
+        return;
+      }
+      _files = files;
+      _notes = notes;
+      _deletedFiles = deletedFiles;
+      _deletedNotes = deletedNotes;
+      _folders = folders;
+      _favourites = favourites;
+      _secrets = secrets;
+      _deletedSecrets = deletedSecrets;
+      _itemTags = itemTags;
+      _documents = documents;
+      _deletedDocuments = deletedDocuments;
+      _expiringItems = expiringItems;
+      _links = links;
+      _deletedLinks = deletedLinks;
+      _linkThumbnails.removeWhere((id, _) => !links.any((l) => l.id == id && l.hasThumbnail));
+      _fetchLinkMetadata = fetchLinkMetadata;
+      _smartFolders = smartFolders;
+      _recentItems = recentItems;
+      _tags = tags;
+      _noteTags = noteTags;
+      _usage = usage;
+      _clipboardClearSeconds = clipboardClearSeconds;
+      _hideFromCapture = hideFromCapture;
+      _notificationTitles = notificationTitles;
+      _expiryReminders = expiryReminders;
+      _trayEnabled = trayEnabled;
+      if (storedAutoLock != null) autoLockSeconds = storedAutoLock;
+      await PlatformBridge.setCaptureProtection(_hideFromCapture);
+      await PlatformBridge.setTrayEnabled(_trayEnabled);
+      await _maybeNotifyExpiry();
+    } catch (e) {
+      if (_handle != handle ||
+          _current?.id != collection.id ||
+          generation != _loadGeneration) {
+        return;
+      }
+      rethrow;
+    }
   }
 
   /// Copies text and arms the automatic clipboard clear (when enabled).
@@ -515,16 +632,30 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setClipboardClearSeconds(int seconds) async {
     final handle = _handle;
     if (handle == null) return;
+    final previous = _clipboardClearSeconds;
+    try {
+      await backend.setSetting(handle, 'clipboard_clear_seconds', '$seconds');
+    } catch (_) {
+      if (_handle == handle) _clipboardClearSeconds = previous;
+      rethrow;
+    }
+    if (_handle != handle) return;
     _clipboardClearSeconds = seconds;
-    await backend.setSetting(handle, 'clipboard_clear_seconds', '$seconds');
     notifyListeners();
   }
 
   Future<void> setHideFromCapture(bool enabled) async {
     final handle = _handle;
     if (handle == null) return;
+    final previous = _hideFromCapture;
+    try {
+      await backend.setSetting(handle, 'hide_from_capture', enabled ? 'true' : 'false');
+    } catch (_) {
+      if (_handle == handle) _hideFromCapture = previous;
+      rethrow;
+    }
+    if (_handle != handle) return;
     _hideFromCapture = enabled;
-    await backend.setSetting(handle, 'hide_from_capture', enabled ? 'true' : 'false');
     await PlatformBridge.setCaptureProtection(enabled);
     notifyListeners();
   }
@@ -532,16 +663,30 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setNotificationTitles(bool enabled) async {
     final handle = _handle;
     if (handle == null) return;
+    final previous = _notificationTitles;
+    try {
+      await backend.setSetting(handle, 'notification_titles', enabled ? 'true' : 'false');
+    } catch (_) {
+      if (_handle == handle) _notificationTitles = previous;
+      rethrow;
+    }
+    if (_handle != handle) return;
     _notificationTitles = enabled;
-    await backend.setSetting(handle, 'notification_titles', enabled ? 'true' : 'false');
     notifyListeners();
   }
 
   Future<void> setExpiryReminders(bool enabled) async {
     final handle = _handle;
     if (handle == null) return;
+    final previous = _expiryReminders;
+    try {
+      await backend.setSetting(handle, 'expiry_reminders', enabled ? 'true' : 'false');
+    } catch (_) {
+      if (_handle == handle) _expiryReminders = previous;
+      rethrow;
+    }
+    if (_handle != handle) return;
     _expiryReminders = enabled;
-    await backend.setSetting(handle, 'expiry_reminders', enabled ? 'true' : 'false');
     if (enabled && Platform.isAndroid) {
       await AndroidBridge.requestNotificationPermission();
     }
@@ -551,8 +696,15 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setTrayEnabled(bool enabled) async {
     final handle = _handle;
     if (handle == null) return;
+    final previous = _trayEnabled;
+    try {
+      await backend.setSetting(handle, 'tray_enabled', enabled ? 'true' : 'false');
+    } catch (_) {
+      if (_handle == handle) _trayEnabled = previous;
+      rethrow;
+    }
+    if (_handle != handle) return;
     _trayEnabled = enabled;
-    await backend.setSetting(handle, 'tray_enabled', enabled ? 'true' : 'false');
     await PlatformBridge.setTrayEnabled(enabled);
     notifyListeners();
   }
@@ -649,10 +801,12 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   /// Unlocks using the Windows Hello-gated secret. Falls back to the passphrase
   /// whenever the credential or stored key is missing or verification fails.
   Future<bool> unlockWithHello() async {
+    if (_busy) return false;
     _busy = true;
     _error = null;
     notifyListeners();
     final label = biometricLabel;
+    int? opened;
     try {
       final secret = Platform.isAndroid
           ? await AndroidBridge.biometricUnlock(vaultPath)
@@ -664,13 +818,14 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
         return false;
       }
       try {
-        _handle = await backend.unlockWithBiometric(vaultPath, secret);
+        opened = await backend.unlockWithBiometric(vaultPath, secret);
       } finally {
         secret.fillRange(0, secret.length, 0);
       }
-      await _afterUnlock();
+      await _attachSession(opened);
       return true;
     } catch (_) {
+      await _clearUnlockedState(extraHandle: opened);
       _error = '$label could not unlock this vault. Use your passphrase.';
       _busy = false;
       notifyListeners();
@@ -749,7 +904,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     required List<DocumentField> customFields,
   }) async {
     await backend.updateDocument(
-      _handle!,
+      _requiredHandle(),
       documentId,
       folderId: folderId,
       category: category,
@@ -765,65 +920,65 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> deleteDocument(String documentId) async {
-    await backend.deleteDocument(_handle!, documentId);
+    await backend.deleteDocument(_requiredHandle(), documentId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> restoreDocument(String documentId) async {
-    await backend.restoreDocument(_handle!, documentId);
+    await backend.restoreDocument(_requiredHandle(), documentId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> purgeDocument(String documentId) async {
-    await backend.purgeDocument(_handle!, documentId);
+    await backend.purgeDocument(_requiredHandle(), documentId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> attachDocumentFile(String documentId, String fileId) async {
-    await backend.attachDocumentFile(_handle!, documentId, fileId);
+    await backend.attachDocumentFile(_requiredHandle(), documentId, fileId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> detachDocumentFile(String documentId, String fileId) async {
-    await backend.detachDocumentFile(_handle!, documentId, fileId);
+    await backend.detachDocumentFile(_requiredHandle(), documentId, fileId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<Uint8List> readFile(String fileId) async {
-    return backend.readFile(_handle!, fileId);
+    return backend.readFile(_requiredHandle(), fileId);
   }
 
   Future<void> renameFile(String fileId, String name) async {
-    await backend.renameFile(_handle!, fileId, name);
+    await backend.renameFile(_requiredHandle(), fileId, name);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> deleteFile(String fileId) async {
-    await backend.deleteFile(_handle!, fileId);
+    await backend.deleteFile(_requiredHandle(), fileId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> restoreFile(String fileId) async {
-    await backend.restoreFile(_handle!, fileId);
+    await backend.restoreFile(_requiredHandle(), fileId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> purgeFile(String fileId) async {
-    await backend.purgeFile(_handle!, fileId);
+    await backend.purgeFile(_requiredHandle(), fileId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> exportFile(String fileId, String destination) async {
-    await _tracked('Exporting file…', () => backend.exportFile(_handle!, fileId, destination));
+    await _tracked('Exporting file…', () => backend.exportFile(_requiredHandle(), fileId, destination));
   }
 
   Future<void> createFolder(String name) async {
@@ -845,13 +1000,13 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> updateNote(String noteId, String title, String body) async {
-    await backend.updateNote(_handle!, noteId, title, body);
+    await backend.updateNote(_requiredHandle(), noteId, title, body);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> deleteNote(String noteId) async {
-    await backend.deleteNote(_handle!, noteId);
+    await backend.deleteNote(_requiredHandle(), noteId);
     await _loadCurrent();
     notifyListeners();
   }
@@ -872,6 +1027,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     await backend.deleteTag(handle, tagId);
     _tags = await backend.listTags(handle, collection.id);
     _noteTags = await backend.listNoteTags(handle, collection.id);
+    _itemTags = await backend.listItemTags(handle, collection.id);
     notifyListeners();
   }
 
@@ -945,7 +1101,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     required int expiry,
   }) async {
     await backend.updateSecret(
-      _handle!,
+      _requiredHandle(),
       secretId,
       folderId: folderId,
       kind: kind,
@@ -961,22 +1117,22 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<String> revealSecret(String secretId, String passphrase) =>
-      backend.revealSecret(_handle!, secretId, passphrase);
+      backend.revealSecret(_requiredHandle(), secretId, passphrase);
 
   Future<void> deleteSecret(String secretId) async {
-    await backend.deleteSecret(_handle!, secretId);
+    await backend.deleteSecret(_requiredHandle(), secretId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> restoreSecret(String secretId) async {
-    await backend.restoreSecret(_handle!, secretId);
+    await backend.restoreSecret(_requiredHandle(), secretId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> purgeSecret(String secretId) async {
-    await backend.purgeSecret(_handle!, secretId);
+    await backend.purgeSecret(_requiredHandle(), secretId);
     await _loadCurrent();
     notifyListeners();
   }
@@ -1017,23 +1173,34 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {
       // Offline or unreachable: the link stays pending and can be refreshed later.
     }
+    if (_handle != handle) return;
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<String?> refreshLink(String linkId) async {
     final handle = _handle;
-    if (handle == null) return null;
+    if (handle == null) return 'The vault is locked.';
     if (!_fetchLinkMetadata) {
       return 'Metadata fetching is turned off in Settings.';
     }
     try {
       await backend.enrichLink(handle, linkId);
       _linkThumbnails.remove(linkId);
+      if (_handle != handle) return null;
       await _loadCurrent();
       notifyListeners();
       return null;
     } catch (e) {
+      // A failed fetch marks the link as failed in the backend; reload even on
+      // failure so the list stops showing the stale pending status.
+      _linkThumbnails.remove(linkId);
+      if (_handle == handle) {
+        try {
+          await _loadCurrent();
+        } catch (_) {}
+        notifyListeners();
+      }
       return friendlyError(e);
     }
   }
@@ -1044,25 +1211,25 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     required String title,
     required String notes,
   }) async {
-    await backend.updateLink(_handle!, linkId, folderId: folderId, title: title, notes: notes);
+    await backend.updateLink(_requiredHandle(), linkId, folderId: folderId, title: title, notes: notes);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> deleteLink(String linkId) async {
-    await backend.deleteLink(_handle!, linkId);
+    await backend.deleteLink(_requiredHandle(), linkId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> restoreLink(String linkId) async {
-    await backend.restoreLink(_handle!, linkId);
+    await backend.restoreLink(_requiredHandle(), linkId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> purgeLink(String linkId) async {
-    await backend.purgeLink(_handle!, linkId);
+    await backend.purgeLink(_requiredHandle(), linkId);
     _linkThumbnails.remove(linkId);
     await _loadCurrent();
     notifyListeners();
@@ -1085,8 +1252,15 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setFetchLinkMetadata(bool enabled) async {
     final handle = _handle;
     if (handle == null) return;
+    final previous = _fetchLinkMetadata;
+    try {
+      await backend.setSetting(handle, 'fetch_link_metadata', enabled ? 'true' : 'false');
+    } catch (_) {
+      if (_handle == handle) _fetchLinkMetadata = previous;
+      rethrow;
+    }
+    if (_handle != handle) return;
     _fetchLinkMetadata = enabled;
-    await backend.setSetting(handle, 'fetch_link_metadata', enabled ? 'true' : 'false');
     notifyListeners();
   }
 
@@ -1101,17 +1275,33 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _runGlobalSearch() async {
     final handle = _handle;
     if (handle == null) return;
+    final seq = ++_globalSearchSeq;
+    final query = _globalQuery;
+    final types = _globalTypes.toList();
+    final collectionId = _globalCollection;
+    final tagIds = _globalTagIds.toList();
+    final days = _globalDays;
+    final favouritesOnly = _globalFavouritesOnly;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    _globalHits = await backend.searchGlobal(
-      handle,
-      query: _globalQuery,
-      itemTypes: _globalTypes.toList(),
-      collectionIds: _globalCollection.isEmpty ? const [] : [_globalCollection],
-      tagIds: _globalTagIds.toList(),
-      updatedAfter: _globalDays > 0 ? now - _globalDays * 86400 : 0,
-      favouritesOnly: _globalFavouritesOnly,
-    );
-    notifyListeners();
+    try {
+      final hits = await backend.searchGlobal(
+        handle,
+        query: query,
+        itemTypes: types,
+        collectionIds: collectionId.isEmpty ? const [] : [collectionId],
+        tagIds: tagIds,
+        updatedAfter: days > 0 ? now - days * 86400 : 0,
+        favouritesOnly: favouritesOnly,
+      );
+      if (_handle != handle || seq != _globalSearchSeq) return;
+      _globalHits = hits;
+      notifyListeners();
+    } catch (e) {
+      if (_handle != handle || seq != _globalSearchSeq) return;
+      _globalHits = [];
+      _error = friendlyError(e);
+      notifyListeners();
+    }
   }
 
   Future<void> updateGlobalSearch({
@@ -1197,16 +1387,22 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<void> openSmartFolder(String id) async {
+  Future<String?> openSmartFolder(String id) async {
     final handle = _handle;
-    if (handle == null) return;
+    if (handle == null) return 'The vault is locked.';
     _activeSmartFolderId = id;
     try {
-      _smartHits = await backend.runSmartFolder(handle, id);
-    } catch (_) {
+      final hits = await backend.runSmartFolder(handle, id);
+      if (_handle != handle) return null;
+      _smartHits = hits;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (_handle != handle) return null;
       _smartHits = [];
+      notifyListeners();
+      return friendlyError(e);
     }
-    notifyListeners();
   }
 
   /// Switches to the hit's collection and section so the shell can open it.
@@ -1228,26 +1424,26 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> renameFolder(String folderId, String name) async {
-    await backend.renameFolder(_handle!, folderId, name);
+    await backend.renameFolder(_requiredHandle(), folderId, name);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> deleteFolder(String folderId) async {
-    await backend.deleteFolder(_handle!, folderId);
+    await backend.deleteFolder(_requiredHandle(), folderId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> moveFile(String fileId, String folderId) async {
-    await backend.moveFile(_handle!, fileId, folderId);
+    await backend.moveFile(_requiredHandle(), fileId, folderId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<BackupInfo> createBackup(String destination) => _tracked(
         'Writing encrypted backup…',
-        () => backend.createBackup(_handle!, destination),
+        () => backend.createBackup(_requiredHandle(), destination),
       );
 
   Future<BackupSummary> verifyBackup(String path, String passphrase) => _tracked(
@@ -1277,13 +1473,13 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       );
 
   Future<void> restoreNote(String noteId) async {
-    await backend.restoreNote(_handle!, noteId);
+    await backend.restoreNote(_requiredHandle(), noteId);
     await _loadCurrent();
     notifyListeners();
   }
 
   Future<void> purgeNote(String noteId) async {
-    await backend.purgeNote(_handle!, noteId);
+    await backend.purgeNote(_requiredHandle(), noteId);
     await _loadCurrent();
     notifyListeners();
   }
@@ -1384,7 +1580,10 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     if (text.contains('invalid URL') || text.contains('Invalid URL')) {
       return 'That does not look like a valid link.';
     }
-    return text.replaceFirst('StateError: ', '');
+    return text
+        .replaceFirst('StateError: ', '')
+        .replaceFirst('Bad state: ', '')
+        .replaceFirst('Exception: ', '');
   }
 
   @override

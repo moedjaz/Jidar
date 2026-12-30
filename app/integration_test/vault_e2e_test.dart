@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:jidar/collection_seeds.dart';
 import 'package:jidar/main.dart';
 import 'package:jidar/platform/platform_bridge.dart';
 import 'package:jidar/rust_backend.dart';
@@ -35,12 +36,32 @@ Future<void> pumpUntilGone(
   throw TestFailure('Timed out waiting for $finder to disappear');
 }
 
-/// End-to-end test against the real Rust core on Windows.
+Future<void> revealCollection(WidgetTester tester, String name) async {
+  final list = find.byKey(const Key('collection-list'));
+  await pumpUntil(tester, list);
+  final scrollable = find.descendant(of: list, matching: find.byType(Scrollable));
+  final target = find.byKey(Key('collection-$name'));
+  for (var i = 0; i < 60; i++) {
+    if (target.evaluate().isNotEmpty) {
+      await tester.ensureVisible(target);
+      await tester.pump();
+      return;
+    }
+    await tester.drag(scrollable, const Offset(0, -60));
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  throw TestFailure('Timed out revealing collection $name');
+}
+
+/// End-to-end tests against the real Rust core on Windows.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('onboarding, unlock, collections, files, notes, backup and restore', (tester) async {
+  setUpAll(() async {
     await RustLib.init();
+  });
+
+  testWidgets('onboarding, unlock, collections, files, notes, backup and restore', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('jidar-e2e-');
     final vaultPath = '${tmp.path}${Platform.pathSeparator}vault';
     const passphrase = 'jidar-e2e-passphrase';
@@ -96,7 +117,8 @@ void main() {
     await pumpUntil(tester, find.byKey(const Key('collection-name-field')));
     await tester.enterText(find.byKey(const Key('collection-name-field')), 'Projects');
     await tester.tap(find.byKey(const Key('collection-save')));
-    await pumpUntil(tester, find.byKey(const Key('collection-Projects')));
+    await revealCollection(tester, 'Projects');
+    expect(find.byKey(const Key('collection-Projects')), findsOneWidget);
 
     // Lock, then unlock again with the passphrase.
     await tester.tap(find.byTooltip('Lock vault'));
@@ -104,6 +126,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
     await tester.tap(find.byKey(const Key('unlock-button')));
     await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 120));
+    await revealCollection(tester, 'Projects');
     expect(find.byKey(const Key('collection-Projects')), findsOneWidget);
 
     // The New folder dialog stores a folder and it appears in the Files view.
@@ -261,5 +284,203 @@ void main() {
     expect(restoredLinks.single.url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     expect(restoredLinks.single.notes, 'watch later');
     await backend.lock(restoredHandle);
+  });
+
+  testWidgets('link vault actions work against the real Rust core offline', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('jidar-link-e2e-');
+    final vaultPath = '${tmp.path}${Platform.pathSeparator}vault';
+    const passphrase = 'jidar-link-e2e-passphrase';
+
+    final setup = RustVaultBackend();
+    await setup.createVault(vaultPath, passphrase);
+    final handle = await setup.unlock(vaultPath, passphrase);
+    final collections = await seedPrebuiltCollections(setup, handle);
+    final personal = collections.firstWhere((c) => c.name == 'Personal');
+    final watchTag = await setup.createTag(handle, personal.id, 'watch', '#3F6B5C');
+    await setup.setSetting(handle, 'fetch_link_metadata', 'false');
+    await setup.setSetting(handle, 'clipboard_clear_seconds', '0');
+    await setup.lock(handle);
+
+    await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await pumpUntil(tester, find.text('Collections'), timeout: const Duration(seconds: 120));
+
+    Future<void> go(String section) async {
+      final finder = find.byKey(Key('section-$section'));
+      await tester.ensureVisible(finder);
+      await tester.pump();
+      await tester.tap(finder);
+      await tester.pump();
+    }
+
+    Finder linkMenuForText(String text) {
+      final tile = find.ancestor(of: find.text(text), matching: find.byType(ListTile));
+      return find.descendant(of: tile, matching: find.byType(PopupMenuButton<String>));
+    }
+
+    Finder linkMenuForCard(String text) {
+      final card = find.ancestor(of: find.text(text), matching: find.byType(Card));
+      return find.descendant(of: card, matching: find.byType(PopupMenuButton<String>));
+    }
+
+    Future<void> chooseMenu(Finder menu, String label) async {
+      await tester.tap(menu);
+      await pumpUntil(tester, find.text(label));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text(label));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> addLinkUi(String url, {String? notes}) async {
+      await tester.tap(find.byKey(const Key('add-link-button')));
+      await pumpUntil(tester, find.byKey(const Key('link-url')));
+      await tester.enterText(find.byKey(const Key('link-url')), url);
+      if (notes != null) {
+        await tester.enterText(find.byKey(const Key('link-notes-field')), notes);
+      }
+      await tester.tap(find.byKey(const Key('link-save')));
+      await pumpUntilGone(tester, find.byKey(const Key('link-url')));
+    }
+
+    await go('links');
+    await pumpUntil(tester, find.byKey(const Key('add-link-button')));
+    expect(find.textContaining('turn it on to refresh details'), findsOneWidget);
+
+    final videoUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    await addLinkUi('https://youtu.be/dQw4w9WgXcQ?si=share', notes: 'watch later');
+    await pumpUntil(tester, find.text(videoUrl));
+    await addLinkUi('https://www.youtube.com/playlist?list=PL12345');
+    await pumpUntil(tester, find.text('https://www.youtube.com/playlist?list=PL12345'));
+    await addLinkUi('https://example.com/guide');
+    await pumpUntil(tester, find.text('https://example.com/guide'));
+
+    await tester.tap(find.byKey(const Key('link-filter-youtube_channel')));
+    await pumpUntil(tester, find.text('No channels saved yet.'));
+    expect(find.text('https://example.com/guide'), findsNothing);
+
+    await addLinkUi('https://www.youtube.com/@jidar');
+    final channelUrl = 'https://www.youtube.com/@jidar/';
+    await pumpUntil(tester, find.text(channelUrl));
+    await pumpUntil(tester, find.text('https://example.com/guide'));
+    expect(
+      tester.widget<ChoiceChip>(find.byKey(const Key('link-filter-all'))).selected,
+      isTrue,
+    );
+
+    await tester.tap(find.byKey(const Key('link-filter-youtube_video')));
+    await pumpUntil(tester, find.text(videoUrl));
+    expect(find.text('https://example.com/guide'), findsNothing);
+    await tester.tap(find.byKey(const Key('link-filter-all')));
+    await pumpUntil(tester, find.text('https://example.com/guide'));
+
+    await chooseMenu(linkMenuForText('https://example.com/guide'), 'Edit note and tags');
+    await pumpUntil(tester, find.byKey(const Key('link-title-field')));
+    await tester.enterText(find.byKey(const Key('link-title-field')), 'Jidar guide');
+    await tester.enterText(find.byKey(const Key('link-note-field')), 'read later');
+    await tester.tap(find.byKey(const Key('link-tag-watch')));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (tester.widget<FilterChip>(find.byKey(const Key('link-tag-watch'))).selected) break;
+    }
+    expect(tester.widget<FilterChip>(find.byKey(const Key('link-tag-watch'))).selected, isTrue);
+    await tester.tap(find.byKey(const Key('link-update')));
+    await pumpUntilGone(tester, find.byKey(const Key('link-title-field')));
+    await pumpUntil(tester, find.text('Jidar guide'));
+
+    final check = RustVaultBackend();
+    final checkHandle = await check.unlock(vaultPath, passphrase);
+    final backendLinks = await check.listLinks(checkHandle, personal.id);
+    final guide = backendLinks.singleWhere((l) => l.title == 'Jidar guide');
+    expect(guide.notes, 'read later');
+    expect(guide.kind, 'web_page');
+    final itemTags = await check.listItemTags(checkHandle, personal.id);
+    expect(
+      itemTags.any((t) => t.itemType == 'link' && t.itemId == guide.id && t.tagId == watchTag.id),
+      isTrue,
+    );
+    final searchHits = await check.searchGlobal(checkHandle, query: 'Jidar guide');
+    expect(
+      searchHits.any((h) => h.itemType == 'link' && h.itemId == guide.id),
+      isTrue,
+    );
+    expect(await check.getSetting(checkHandle, 'fetch_link_metadata', 'true'), 'false');
+    var thumbnailFailed = false;
+    try {
+      await check.linkThumbnail(checkHandle, guide.id);
+    } catch (_) {
+      thumbnailFailed = true;
+    }
+    expect(thumbnailFailed, isTrue);
+    await check.lock(checkHandle);
+
+    await chooseMenu(linkMenuForText('Jidar guide'), 'Favourite');
+    await pumpUntil(tester, find.byIcon(Icons.star));
+
+    await go('favourites');
+    await pumpUntil(tester, find.text('Jidar guide'));
+    final favouriteTile = find.ancestor(
+      of: find.text('Jidar guide'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(of: favouriteTile, matching: find.byType(IconButton)),
+    );
+    await pumpUntilGone(tester, find.text('Jidar guide'));
+
+    await go('links');
+    await tester.tap(find.byKey(const Key('links-view-toggle')));
+    await pumpUntil(tester, find.byType(GridView));
+    await chooseMenu(linkMenuForCard('Jidar guide'), 'Refresh details');
+    await pumpUntil(
+      tester,
+      find.text('Metadata fetching is turned off in Settings.'),
+    );
+    await chooseMenu(linkMenuForCard('Jidar guide'), 'Delete');
+    await pumpUntilGone(tester, find.text('Jidar guide'));
+
+    await go('deleted');
+    await pumpUntil(tester, find.text('Jidar guide'));
+    var deletedTile = find.ancestor(
+      of: find.text('Jidar guide'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(find.descendant(of: deletedTile, matching: find.text('Restore')));
+    await pumpUntilGone(tester, find.text('Jidar guide'));
+
+    await go('links');
+    await pumpUntil(tester, find.text('Jidar guide'));
+    await chooseMenu(linkMenuForCard('Jidar guide'), 'Delete');
+    await pumpUntilGone(tester, find.text('Jidar guide'));
+    await go('deleted');
+    await pumpUntil(tester, find.text('Jidar guide'));
+    deletedTile = find.ancestor(
+      of: find.text('Jidar guide'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(
+        of: deletedTile,
+        matching: find.byIcon(Icons.delete_forever_outlined),
+      ),
+    );
+    await pumpUntilGone(tester, find.text('Jidar guide'));
+    await go('links');
+    await pumpUntil(tester, find.text(videoUrl));
+    expect(find.text('Jidar guide'), findsNothing);
+
+    final finalCheck = RustVaultBackend();
+    final finalHandle = await finalCheck.unlock(vaultPath, passphrase);
+    final finalLinks = await finalCheck.listLinks(finalHandle, personal.id);
+    expect(finalLinks.any((l) => l.kind == 'youtube_video' && l.notes == 'watch later'), isTrue);
+    expect(finalLinks.any((l) => l.kind == 'youtube_playlist'), isTrue);
+    expect(finalLinks.any((l) => l.kind == 'youtube_channel'), isTrue);
+    expect(finalLinks.any((l) => l.url == 'https://example.com/guide'), isFalse);
+    final allLinks = await finalCheck.listLinks(finalHandle, personal.id, includeDeleted: true);
+    expect(allLinks.any((l) => l.url == 'https://example.com/guide'), isFalse);
+    final purgedSearch = await finalCheck.searchGlobal(finalHandle, query: 'Jidar guide');
+    expect(purgedSearch.where((h) => h.itemId == guide.id), isEmpty);
+    await finalCheck.lock(finalHandle);
   });
 }
