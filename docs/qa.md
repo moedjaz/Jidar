@@ -24,8 +24,10 @@ Covers, with no UI involved:
 - Unlock throttling: free attempts, the 5/10/20/30 s ladder, per-vault isolation and a
   separate namespace for biometric attempts.
 - Items: files, folders, notes, note tags, documents, secrets (collection + reveal),
-  links (dedupe, kind detection), expiring items, favourites, recently deleted, smart
-  folders, global search, recent items, usage accounting.
+  links (dedupe, kind detection, bridge API update/tag/favourite/search/thumbnail and
+  delete/restore/purge, privacy setting blocking enrichment before the network, reopen
+  persistence), expiring items, favourites, recently deleted, smart folders, global
+  search, recent items, usage accounting.
 - Backup and restore: streaming format v2, MAC over every header field, staged restore,
   wrong passphrase, truncated and tampered files, pre-release `JIDBKP01` magic rejected
   with a plain message, size and entry caps.
@@ -50,6 +52,14 @@ cd app && flutter analyze && flutter test
   native lock events, clipboard auto-clear, Windows Hello, security settings persistence,
   picker vs. background locking, narrow/mobile navigation, and the activity banner, empty
   states, About/version and shortcut sheet added for 0.1.0.
+- `test/link_actions_test.dart` covers the Link Vault UI actions against the fake backend:
+  categories, filters, list/grid views, edit/tag/favourite, refresh-off hints and failed
+  refresh reloads, copy and browser-open fallback.
+- `test/button_audit_test.dart` covers interactive button fixes across the shell: quick
+  open tap/Enter, note save races and inline failures, stale tag filters, dialog
+  validation, secret/document search clearing and custom field removal, settings rollback
+  and auto-lock persistence, concurrent unlock, native lock dismissing dialogs, smart
+  folder errors and collection-load races.
 
 ### Windows end-to-end (`app/`)
 
@@ -58,10 +68,14 @@ cd app && flutter build windows --debug
 flutter test integration_test/vault_e2e_test.dart -d windows
 ```
 
-The integration test runs the real Rust core through the Flutter-Rust bridge on Windows:
+The integration tests run the real Rust core through the Flutter-Rust bridge on Windows:
 onboarding, unlock, collections, file import/export round-trip, note tags, links, link
 fetch opt-out, Windows Hello availability, capture protection, Markdown preview, smart
-folders, recent items, encrypted backup, verification and restore.
+folders, recent items, encrypted backup, verification and restore. A second test drives
+the offline Link Vault UI against real Rust: add video/playlist/channel/web links, filter
+chips and clearing on add, edit/tag/favourite, favourites removal, refresh-off toast,
+grid delete, restore, purge, and backend checks for tags, favourites, search, missing
+thumbnails, privacy setting and delete/purge persistence.
 
 ### Android build
 

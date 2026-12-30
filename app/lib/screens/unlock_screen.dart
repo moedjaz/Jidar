@@ -25,6 +25,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
 
   Future<void> _submit() async {
     final controller = widget.controller;
+    if (controller.busy) return;
     controller.setError(null);
     if (_useRecovery) {
       await controller.unlockWithRecovery(_recovery.text.trim());
@@ -70,6 +71,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
                     key: const Key('unlock-recovery'),
                     controller: _recovery,
                     maxLines: 3,
+                    onSubmitted: (_) => _submit(),
                     decoration: const InputDecoration(labelText: 'Recovery phrase'),
                   ),
                 if (controller.error != null) ...[
