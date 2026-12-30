@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'theme.dart';
+
 /// Offline preview formats. Everything here renders locally with bundled code —
 /// no network fetch and no external service is involved.
 enum PreviewKind {
@@ -277,8 +279,8 @@ Widget buildMarkdown(BuildContext context, String source) {
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(6),
+          color: theme.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(jidarRadiusMd),
           border: Border.all(color: theme.colorScheme.outlineVariant),
         ),
         child: SingleChildScrollView(
@@ -344,7 +346,11 @@ Widget buildMarkdown(BuildContext context, String source) {
       blocks.add(Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.only(left: 10),
-        decoration: BoxDecoration(border: Border(left: BorderSide(color: theme.colorScheme.outlineVariant, width: 3))),
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(color: theme.colorScheme.primary.withValues(alpha: 0.45), width: 3),
+          ),
+        ),
         child: Text.rich(_inlineSpans(line.trimLeft().substring(2), null, theme)),
       ));
       i++;

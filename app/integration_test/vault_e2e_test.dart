@@ -356,6 +356,7 @@ void main() {
       await tester.pump();
       await tester.tap(finder);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
     }
 
     Finder linkMenuForText(String text) {

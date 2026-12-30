@@ -17,31 +17,26 @@ double _contrast(Color a, Color b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-bool _isNeutral(Color color) {
+bool _isWarm(Color color) {
   final argb = color.toARGB32();
   final r = (argb >> 16) & 0xFF;
   final g = (argb >> 8) & 0xFF;
   final b = argb & 0xFF;
-  return r == g && g == b;
+  return r >= g && g >= b;
 }
 
 bool _isGold(Color color) {
-  if (_isNeutral(color)) return false;
+  if (color.a == 0) return false;
   final hsv = HSVColor.fromColor(color);
   final argb = color.toARGB32();
   final r = (argb >> 16) & 0xFF;
   final g = (argb >> 8) & 0xFF;
   final b = argb & 0xFF;
-  return hsv.hue >= 35 &&
+  return hsv.hue >= 32 &&
       hsv.hue <= 55 &&
-      hsv.saturation > 0.05 &&
+      hsv.saturation > 0.10 &&
       r >= g &&
       g >= b;
-}
-
-bool _isPaletteColor(Color color) {
-  if (color.a == 0) return true;
-  return _isNeutral(color) || _isGold(color);
 }
 
 String _hex(Color color) => '0x${color.toARGB32().toRadixString(16).padLeft(8, '0')}';
@@ -135,10 +130,15 @@ List<MapEntry<String, Color?>> _themeColors(ThemeData theme) {
     MapEntry('disabledColor', theme.disabledColor),
     MapEntry('unselectedWidgetColor', theme.unselectedWidgetColor),
     MapEntry('iconTheme', theme.iconTheme.color),
-    MapEntry('textTheme.bodyMedium', theme.textTheme.bodyMedium?.color),
-    MapEntry('textTheme.labelLarge', theme.textTheme.labelLarge?.color),
+    MapEntry('textTheme.headlineSmall', theme.textTheme.headlineSmall?.color),
     MapEntry('textTheme.titleLarge', theme.textTheme.titleLarge?.color),
+    MapEntry('textTheme.titleMedium', theme.textTheme.titleMedium?.color),
+    MapEntry('textTheme.bodyMedium', theme.textTheme.bodyMedium?.color),
+    MapEntry('textTheme.bodySmall', theme.textTheme.bodySmall?.color),
+    MapEntry('textTheme.labelLarge', theme.textTheme.labelLarge?.color),
     MapEntry('cardTheme.color', theme.cardTheme.color),
+    MapEntry('cardTheme.shadowColor', theme.cardTheme.shadowColor),
+    MapEntry('cardTheme.shape.side', (theme.cardTheme.shape as RoundedRectangleBorder?)?.side.color),
     MapEntry('input.fillColor', input.fillColor),
     MapEntry('input.labelStyle', input.labelStyle?.color),
     MapEntry('input.floatingLabelStyle', input.floatingLabelStyle?.color),
@@ -158,6 +158,8 @@ List<MapEntry<String, Color?>> _themeColors(ThemeData theme) {
     MapEntry('chip.selectedColor', chip.selectedColor),
     MapEntry('chip.checkmarkColor', chip.checkmarkColor),
     MapEntry('chip.side', chip.side?.color),
+    MapEntry('chip.labelStyle', chip.labelStyle?.color),
+    MapEntry('chip.secondaryLabelStyle', chip.secondaryLabelStyle?.color),
     MapEntry('switch.selectedThumb', _resolveColor(switchTheme.thumbColor, selected)),
     MapEntry('switch.selectedTrack', _resolveColor(switchTheme.trackColor, selected)),
     MapEntry('switch.thumb', _resolveColor(switchTheme.thumbColor, unselected)),
@@ -179,6 +181,7 @@ List<MapEntry<String, Color?>> _themeColors(ThemeData theme) {
     MapEntry('dialog.titleColor', theme.dialogTheme.titleTextStyle?.color),
     MapEntry('dialog.contentColor', theme.dialogTheme.contentTextStyle?.color),
     MapEntry('bottomSheet.backgroundColor', theme.bottomSheetTheme.backgroundColor),
+    MapEntry('bottomSheet.dragHandleColor', theme.bottomSheetTheme.dragHandleColor),
     MapEntry('popupMenu.color', theme.popupMenuTheme.color),
     MapEntry('snackBar.backgroundColor', snack.backgroundColor),
     MapEntry('snackBar.contentColor', snack.contentTextStyle?.color),
@@ -190,6 +193,7 @@ List<MapEntry<String, Color?>> _themeColors(ThemeData theme) {
     MapEntry('listTile.textColor', listTile.textColor),
     MapEntry('listTile.iconColor', listTile.iconColor),
     MapEntry('listTile.selectedColor', listTile.selectedColor),
+    MapEntry('listTile.selectedTileColor', listTile.selectedTileColor),
     MapEntry('segmented.selectedBg', _styleColor(segmented, (s) => s.backgroundColor, selected)),
     MapEntry('segmented.selectedFg', _styleColor(segmented, (s) => s.foregroundColor, selected)),
     MapEntry('segmented.fg', _styleColor(segmented, (s) => s.foregroundColor, unselected)),
@@ -216,110 +220,233 @@ void main() {
   });
 
   group('Jidar palette', () {
-    test('light scheme uses only white, gold and black', () {
+    test('light scheme is a warm ivory, brown and soft-gold language', () {
       final theme = buildJidarTheme(Brightness.light);
       final scheme = theme.colorScheme;
+      final tokens = theme.extension<JidarTokens>();
+      expect(tokens, isNotNull);
 
       for (final entry in _schemeRoles(scheme)) {
         expect(
-          _isPaletteColor(entry.value),
+          _isWarm(entry.value),
           isTrue,
-          reason: '${entry.key} ${_hex(entry.value)} is not white, gold or black',
+          reason: '${entry.key} ${_hex(entry.value)} is not a warm colour',
         );
       }
       for (final entry in _themeColors(theme)) {
         final color = entry.value;
         if (color == null) continue;
         expect(
-          _isPaletteColor(color),
+          _isWarm(color),
           isTrue,
-          reason: '${entry.key} ${_hex(color)} is not white, gold or black',
+          reason: '${entry.key} ${_hex(color)} is not a warm colour',
         );
       }
 
-      // Backgrounds and surfaces are white or near-white neutral.
-      for (final color in [
-        scheme.surface,
-        scheme.surfaceContainerLowest,
-        scheme.surfaceContainerLow,
-        scheme.surfaceContainer,
-        scheme.surfaceContainerHigh,
-        scheme.surfaceContainerHighest,
-        theme.scaffoldBackgroundColor,
-      ]) {
-        expect(_isNeutral(color), isTrue, reason: 'surface ${_hex(color)} should be neutral white');
-        expect(color.computeLuminance(), greaterThan(0.75), reason: 'surface ${_hex(color)} should be near-white');
+      // Warm whites, soft ivory and cream surfaces are light and distinctly layered.
+      for (final entry in {
+        'surface': scheme.surface,
+        'surfaceContainerLowest': scheme.surfaceContainerLowest,
+        'surfaceContainerLow': scheme.surfaceContainerLow,
+        'surfaceContainer': scheme.surfaceContainer,
+        'surfaceContainerHigh': scheme.surfaceContainerHigh,
+        'surfaceContainerHighest': scheme.surfaceContainerHighest,
+        'scaffoldBackground': theme.scaffoldBackgroundColor,
+      }.entries) {
+        expect(_isWarm(entry.value), isTrue, reason: '${entry.key} should be warm');
+        expect(
+          entry.value.computeLuminance(),
+          greaterThan(0.65),
+          reason: '${entry.key} ${_hex(entry.value)} should be a light surface',
+        );
+        final argb = entry.value.toARGB32();
+        expect((argb & 0xFF), greaterThan(180), reason: '${entry.key} should keep a warm white base');
       }
-      expect(scheme.onSurface, jidarBlack);
-      expect(theme.iconTheme.color, jidarBlack);
-      expect(theme.textTheme.bodyMedium?.color, jidarBlack);
-      expect(theme.textTheme.titleLarge?.color, jidarBlack);
-      expect(theme.textTheme.labelLarge?.color, jidarBlack);
+      // Sidebar is deeper cream; cards and workspace are distinct lighter layers.
+      expect(scheme.surfaceContainer, isNot(scheme.surface));
+      expect(
+        scheme.surfaceContainer.computeLuminance(),
+        lessThan(scheme.surface.computeLuminance()),
+        reason: 'sidebar surface should sit a layer below the workspace',
+      );
+      expect(
+        scheme.surfaceContainerLowest.computeLuminance(),
+        greaterThan(scheme.surface.computeLuminance()),
+        reason: 'cards and dialogs should sit above the workspace',
+      );
+      expect(tokens!.workspace, scheme.surface);
+      expect(tokens.sidebar, scheme.surfaceContainer);
+      expect(tokens.card, scheme.surfaceContainerLowest);
+      expect(tokens.sidebar, isNot(tokens.workspace));
+      expect(tokens.card, isNot(tokens.workspace));
+      expect(tokens.unlockGradientTop, isNot(tokens.unlockGradientBottom));
 
-      // Gold carries the accents, including selected states, chips and dividers.
+      // Charcoal text carries the content; metadata uses the muted warm brown.
+      expect(_isWarm(scheme.onSurface), isTrue);
+      expect(scheme.onSurface.computeLuminance(), lessThan(0.05));
+      expect(theme.iconTheme.color, scheme.onSurface);
+      expect(theme.textTheme.bodyMedium?.color, scheme.onSurface);
+      expect(theme.textTheme.titleLarge?.color, scheme.onSurface);
+      expect(theme.textTheme.labelLarge?.color, scheme.onSurface);
+      expect(theme.textTheme.bodySmall?.color, scheme.onSurfaceVariant);
+
+      // Clear hierarchy: prominent page titles, stronger section headings, muted metadata.
+      final text = theme.textTheme;
+      expect(text.headlineSmall!.fontSize!, greaterThan(text.titleLarge!.fontSize!));
+      expect(text.titleLarge!.fontSize!, greaterThan(text.bodyMedium!.fontSize!));
+      expect(text.bodyMedium!.fontSize!, greaterThan(text.bodySmall!.fontSize!));
+      expect(text.headlineSmall!.fontWeight, FontWeight.w700);
+      expect(text.titleMedium!.fontWeight, FontWeight.w600);
+      expect(text.labelLarge!.fontWeight, FontWeight.w600);
+
+      // Soft gold accents with a darker gold for text on light surfaces.
       expect(_isGold(scheme.primary), isTrue);
-      expect(_isGold(scheme.secondaryContainer), isTrue);
+      expect(scheme.primary.computeLuminance(), lessThan(0.35));
       expect(_isGold(scheme.primaryContainer), isTrue);
-      expect(_isGold(scheme.outlineVariant), isTrue);
-      expect(_isGold(theme.dividerTheme.color!), isTrue);
-      expect(_isGold(theme.chipTheme.selectedColor!), isTrue);
+      expect(_isGold(scheme.secondaryContainer), isTrue);
+      expect(_isGold(scheme.inversePrimary), isTrue);
+      expect(_isWarm(scheme.outlineVariant), isTrue);
+      expect(scheme.outlineVariant.computeLuminance(), greaterThan(0.5));
       expect(theme.listTileTheme.selectedColor, scheme.primary);
+      expect(theme.listTileTheme.selectedTileColor, isNotNull);
 
-      // Gold text on white meets 4.5:1 and gold fills carry black text.
-      expect(_contrast(scheme.primary, jidarWhite), greaterThanOrEqualTo(4.5));
-      expect(_contrast(scheme.primary, scheme.surface), greaterThanOrEqualTo(4.5));
-      expect(_contrast(scheme.primary, scheme.surfaceContainerLow), greaterThanOrEqualTo(4.5));
+      // Every text pairing meets contrast, including muted metadata and gold on light.
+      for (final surface in [
+        scheme.surface,
+        scheme.surfaceContainerLow,
+        scheme.surfaceContainerLowest,
+        scheme.surfaceContainer,
+      ]) {
+        expect(
+          _contrast(scheme.primary, surface),
+          greaterThanOrEqualTo(4.5),
+          reason: 'gold text on ${_hex(surface)}',
+        );
+        expect(
+          _contrast(scheme.onSurfaceVariant, surface),
+          greaterThanOrEqualTo(4.5),
+          reason: 'muted text on ${_hex(surface)}',
+        );
+      }
       expect(_contrast(scheme.onPrimary, scheme.primary), greaterThanOrEqualTo(4.5));
       expect(_contrast(scheme.error, scheme.surface), greaterThanOrEqualTo(4.5));
-      expect(_contrast(scheme.onSurfaceVariant, scheme.surface), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.error, scheme.errorContainer), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.onPrimaryContainer, scheme.primaryContainer), greaterThanOrEqualTo(4.5));
       expect(_contrast(scheme.onSecondaryContainer, scheme.secondaryContainer), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.onTertiaryContainer, scheme.tertiaryContainer), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.onErrorContainer, scheme.errorContainer), greaterThanOrEqualTo(4.5));
       expect(_contrast(scheme.onSurface, scheme.surface), greaterThanOrEqualTo(7.0));
+      expect(_contrast(scheme.onSurface, scheme.surfaceContainerLowest), greaterThanOrEqualTo(7.0));
+      expect(
+        _contrast(scheme.primary, theme.listTileTheme.selectedTileColor!),
+        greaterThanOrEqualTo(4.5),
+        reason: 'selected rows keep readable gold text',
+      );
+      expect(_contrast(tokens.toastForeground, tokens.toastBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(tokens.toastAction, tokens.toastBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(tokens.tooltipForeground, tokens.tooltipBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(tokens.brandMarkForeground, tokens.brandMarkBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(tokens.badgeForeground, tokens.badgeBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(theme.chipTheme.secondaryLabelStyle!.color!, scheme.secondaryContainer), greaterThanOrEqualTo(4.5));
+      expect(_contrast(theme.chipTheme.labelStyle!.color!, theme.chipTheme.backgroundColor!), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.onPrimary, scheme.primary), greaterThanOrEqualTo(4.5));
     });
 
-    test('dark scheme keeps black surfaces and shares the gold accent', () {
+    test('light components share radii, borders and layered chrome', () {
+      final theme = buildJidarTheme(Brightness.light);
+      final scheme = theme.colorScheme;
+      final tokens = theme.extension<JidarTokens>()!;
+
+      BorderRadiusGeometry? radiusOf(ShapeBorder? shape) {
+        if (shape is RoundedRectangleBorder) return shape.borderRadius;
+        return null;
+      }
+
+      expect(radiusOf(theme.cardTheme.shape), BorderRadius.circular(jidarRadiusLg));
+      expect(radiusOf(theme.dialogTheme.shape), BorderRadius.circular(jidarRadiusXl));
+      expect(radiusOf(theme.popupMenuTheme.shape), BorderRadius.circular(jidarRadiusMd));
+      expect((theme.inputDecorationTheme.border as OutlineInputBorder).borderRadius,
+          BorderRadius.circular(jidarRadiusMd));
+      expect(theme.filledButtonTheme.style!.shape?.resolve({}), RoundedRectangleBorder(borderRadius: BorderRadius.circular(jidarRadiusMd)));
+      expect(theme.outlinedButtonTheme.style!.shape?.resolve({}), RoundedRectangleBorder(borderRadius: BorderRadius.circular(jidarRadiusMd)));
+      expect(theme.dialogTheme.backgroundColor, tokens.card);
+      expect(theme.popupMenuTheme.color, tokens.card);
+      expect(theme.bottomSheetTheme.backgroundColor, tokens.card);
+      expect(theme.snackBarTheme.backgroundColor, tokens.toastBackground);
+      expect(theme.navigationBarTheme.backgroundColor, tokens.navBarBackground);
+      expect(theme.listTileTheme.selectedColor, scheme.primary);
+      expect(theme.cardTheme.shadowColor, tokens.cardShadow);
+      expect((theme.cardTheme.shape as RoundedRectangleBorder).side.color, tokens.cardBorder);
+      expect(theme.chipTheme.backgroundColor, tokens.card);
+      expect(theme.chipTheme.selectedColor, scheme.secondaryContainer);
+    });
+
+    test('dark scheme keeps warm near-black surfaces and soft gold accents', () {
       final theme = buildJidarTheme(Brightness.dark);
       final scheme = theme.colorScheme;
+      final tokens = theme.extension<JidarTokens>()!;
 
       for (final entry in _schemeRoles(scheme)) {
         expect(
-          _isPaletteColor(entry.value),
+          _isWarm(entry.value),
           isTrue,
-          reason: '${entry.key} ${_hex(entry.value)} is not white, gold or black',
+          reason: '${entry.key} ${_hex(entry.value)} is not a warm colour',
         );
       }
       for (final entry in _themeColors(theme)) {
         final color = entry.value;
         if (color == null) continue;
         expect(
-          _isPaletteColor(color),
+          _isWarm(color),
           isTrue,
-          reason: '${entry.key} ${_hex(color)} is not white, gold or black',
+          reason: '${entry.key} ${_hex(color)} is not a warm colour',
         );
       }
 
-      expect(scheme.primary, jidarGold);
-      expect(_isGold(scheme.outlineVariant), isTrue);
-      expect(_isGold(theme.dividerTheme.color!), isTrue);
-      expect(scheme.onSurface, jidarWhite);
-      expect(theme.iconTheme.color, jidarWhite);
-      expect(theme.textTheme.bodyMedium?.color, jidarWhite);
-
-      for (final color in [
-        scheme.surface,
-        scheme.surfaceContainerLowest,
-        scheme.surfaceContainerLow,
-        scheme.surfaceContainer,
-        scheme.surfaceContainerHigh,
-        scheme.surfaceContainerHighest,
-      ]) {
-        expect(_isNeutral(color), isTrue, reason: 'dark surface ${_hex(color)} should be neutral');
-        expect(color.computeLuminance(), lessThan(0.06), reason: 'dark surface ${_hex(color)} should be near-black');
+      for (final entry in {
+        'surface': scheme.surface,
+        'surfaceContainerLowest': scheme.surfaceContainerLowest,
+        'surfaceContainerLow': scheme.surfaceContainerLow,
+        'surfaceContainer': scheme.surfaceContainer,
+        'surfaceContainerHigh': scheme.surfaceContainerHigh,
+        'surfaceContainerHighest': scheme.surfaceContainerHighest,
+      }.entries) {
+        expect(_isWarm(entry.value), isTrue, reason: '${entry.key} should be warm dark');
+        expect(
+          entry.value.computeLuminance(),
+          lessThan(0.06),
+          reason: '${entry.key} ${_hex(entry.value)} should be near-black',
+        );
       }
-      expect(scheme.surface.computeLuminance(), lessThan(0.01));
+      expect(scheme.surface.computeLuminance(), lessThan(0.02));
+      expect(tokens.sidebar, isNot(tokens.workspace));
+      expect(tokens.card, isNot(tokens.workspace));
+      expect(tokens.workspace, scheme.surface);
+      expect(tokens.sidebar, scheme.surfaceContainer);
+      expect(tokens.card, scheme.surfaceContainerLow);
+
+      expect(_isGold(scheme.primary), isTrue);
+      expect(scheme.primary.computeLuminance(), greaterThan(0.3));
+      expect(_isGold(scheme.primaryContainer), isTrue);
+      expect(_isGold(scheme.secondaryContainer), isTrue);
+      expect(_isWarm(scheme.outlineVariant), isTrue);
+      expect(theme.listTileTheme.selectedColor, scheme.primary);
+
       expect(_contrast(scheme.primary, scheme.surface), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.primary, tokens.card), greaterThanOrEqualTo(4.5));
       expect(_contrast(scheme.onPrimary, scheme.primary), greaterThanOrEqualTo(4.5));
       expect(_contrast(scheme.onSurfaceVariant, scheme.surface), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.onSurfaceVariant, tokens.card), greaterThanOrEqualTo(4.5));
       expect(_contrast(scheme.onSecondaryContainer, scheme.secondaryContainer), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.onPrimaryContainer, scheme.primaryContainer), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.error, scheme.surface), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.error, scheme.errorContainer), greaterThanOrEqualTo(4.5));
+      expect(_contrast(scheme.onSurface, scheme.surface), greaterThanOrEqualTo(7.0));
+      expect(_contrast(tokens.toastForeground, tokens.toastBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(tokens.toastAction, tokens.toastBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(tokens.tooltipForeground, tokens.tooltipBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(tokens.brandMarkForeground, tokens.brandMarkBackground), greaterThanOrEqualTo(4.5));
+      expect(_contrast(theme.chipTheme.secondaryLabelStyle!.color!, scheme.secondaryContainer), greaterThanOrEqualTo(4.5));
     });
 
     test('collection colours stay user data and their contrast helper works', () {
