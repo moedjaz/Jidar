@@ -31,9 +31,29 @@ class _VaultShellState extends State<VaultShell> {
   String _tagFilter = '';
   String _linkKindFilter = '';
   bool _dragging = false;
+  bool _helloBusy = false;
+  final TextEditingController _documentSearchCtrl = TextEditingController();
+  final TextEditingController _secretSearchCtrl = TextEditingController();
 
   VaultController get c => widget.controller;
   bool _sharedDialogOpen = false;
+
+  @override
+  void dispose() {
+    _documentSearchCtrl.dispose();
+    _secretSearchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<bool> _guard(BuildContext context, Future<void> Function() action) async {
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      if (context.mounted) _toast(context, c.friendlyError(e));
+      return false;
+    }
+  }
 
   void _maybeConfirmSharedLink(BuildContext context) {
     if (_sharedDialogOpen || c.pendingSharedLink == null) return;
@@ -63,9 +83,10 @@ class _VaultShellState extends State<VaultShell> {
         ),
       );
       _sharedDialogOpen = false;
-      if (!mounted) return;
+      if (!context.mounted) return;
       if (save == true) {
-        await c.acceptSharedLink();
+        final error = await c.acceptSharedLink();
+        if (error != null && context.mounted) _toast(context, error);
       } else {
         c.dismissSharedLink();
       }
@@ -174,7 +195,7 @@ class _VaultShellState extends State<VaultShell> {
         title: PopupMenuButton<String>(
           key: const Key('mobile-collection-menu'),
           tooltip: 'Switch collection',
-          onSelected: (id) => c.selectCollection(id),
+          onSelected: (id) => _guard(context, () => c.selectCollection(id)),
           color: theme.colorScheme.primary,
           itemBuilder: (_) => [
             for (final col in c.collections)
@@ -272,7 +293,14 @@ class _VaultShellState extends State<VaultShell> {
                 final name = await _promptText(context, title: 'New collection', label: 'Collection name');
                 if (name == null || name.trim().isEmpty) return;
                 if (!context.mounted) return;
-                await c.createCollection(name.trim(), 'lock', jidarColours[c.collections.length % jidarColours.length]);
+                await _guard(
+                  context,
+                  () => c.createCollection(
+                    name.trim(),
+                    'lock',
+                    jidarColours[c.collections.length % jidarColours.length],
+                  ),
+                );
               },
             ),
             for (final entry in more)
@@ -362,7 +390,10 @@ class _VaultShellState extends State<VaultShell> {
       onDragEntered: (_) => setState(() => _dragging = true),
       onDragExited: (_) => setState(() => _dragging = false),
       onDragDone: (detail) async {
-        setState(() => _dragging = false);
+        setState(() {
+          _dragging = false;
+          if (detail.files.isNotEmpty) _folderFilter = '';
+        });
         for (final file in detail.files) {
           try {
             final bytes = await file.readAsBytes();
@@ -526,10 +557,18 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _importFiles(BuildContext context) async {
-    final picked = await _withPicker(() => openFiles(acceptedTypeGroups: const [
-          XTypeGroup(label: 'All files'),
-        ])) ??
-        const <XFile>[];
+    List<XFile> picked;
+    try {
+      picked = await _withPicker(() => openFiles(acceptedTypeGroups: const [
+            XTypeGroup(label: 'All files'),
+          ])) ??
+          const <XFile>[];
+    } catch (e) {
+      if (context.mounted) _toast(context, 'Could not open the file picker: ${c.friendlyError(e)}');
+      return;
+    }
+    if (picked.isEmpty) return;
+    if (mounted) setState(() => _folderFilter = '');
     for (final file in picked) {
       try {
         final bytes = await file.readAsBytes();
@@ -546,7 +585,8 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _createFolder(BuildContext context) async {
     final name = await _promptText(context, title: 'New folder', label: 'Folder name');
     if (name == null || name.trim().isEmpty) return;
-    await c.createFolder(name.trim());
+    if (!context.mounted) return;
+    await _guard(context, () => c.createFolder(name.trim()));
   }
 
   Future<void> _folderAction(BuildContext context, VaultFolder folder, String action) async {
@@ -557,10 +597,13 @@ class _VaultShellState extends State<VaultShell> {
         label: 'Folder name',
         initial: folder.name,
       );
-      if (name != null && name.trim().isNotEmpty) await c.renameFolder(folder.id, name.trim());
+      if (name == null || name.trim().isEmpty) return;
+      if (!context.mounted) return;
+      await _guard(context, () => c.renameFolder(folder.id, name.trim()));
     } else if (action == 'delete') {
       if (_folderFilter == folder.id) setState(() => _folderFilter = '');
-      await c.deleteFolder(folder.id);
+      if (!context.mounted) return;
+      await _guard(context, () => c.deleteFolder(folder.id));
     }
   }
 
@@ -583,7 +626,9 @@ class _VaultShellState extends State<VaultShell> {
         ],
       ),
     );
-    if (folderId != null) await c.moveFile(file.id, folderId);
+    if (folderId != null && context.mounted) {
+      await _guard(context, () => c.moveFile(file.id, folderId));
+    }
   }
 
   Widget _fileTile(BuildContext context, VaultFile file) {
@@ -657,20 +702,28 @@ class _VaultShellState extends State<VaultShell> {
         break;
       case 'rename':
         final name = await _promptText(context, title: 'Rename file', initial: file.name);
-        if (name != null && name.trim().isNotEmpty) await c.renameFile(file.id, name.trim());
+        if (name == null || name.trim().isEmpty) break;
+        if (!context.mounted) return;
+        await _guard(context, () => c.renameFile(file.id, name.trim()));
         break;
       case 'move':
         await _moveFileInto(context, file);
         break;
       case 'export':
-        final location = await _withPicker(() => getSaveLocation(suggestedName: file.name));
-        if (location != null) await c.exportFile(file.id, location.path);
+        try {
+          final location = await _withPicker(() => getSaveLocation(suggestedName: file.name));
+          if (location != null && context.mounted) {
+            await _guard(context, () => c.exportFile(file.id, location.path));
+          }
+        } catch (e) {
+          if (context.mounted) _toast(context, 'Could not export: ${c.friendlyError(e)}');
+        }
         break;
       case 'favourite':
-        await c.toggleFavourite('file', file.id);
+        await _guard(context, () => c.toggleFavourite('file', file.id));
         break;
       case 'delete':
-        await c.deleteFile(file.id);
+        await _guard(context, () => c.deleteFile(file.id));
         break;
     }
   }
@@ -927,9 +980,10 @@ class _VaultShellState extends State<VaultShell> {
 
   Widget _notesPage(BuildContext context) {
     final theme = Theme.of(context);
-    final notes = _tagFilter.isEmpty
+    final activeTag = c.tags.any((t) => t.id == _tagFilter) ? _tagFilter : '';
+    final notes = activeTag.isEmpty
         ? c.notes
-        : c.notes.where((n) => c.tagsForNote(n.id).contains(_tagFilter)).toList();
+        : c.notes.where((n) => c.tagsForNote(n.id).contains(activeTag)).toList();
     final tagNames = {for (final t in c.tags) t.id: t.name};
     return Padding(
       padding: const EdgeInsets.all(jidarPagePadding),
@@ -941,7 +995,12 @@ class _VaultShellState extends State<VaultShell> {
             actions: [
               FilledButton.icon(
                 key: const Key('new-note-button'),
-                onPressed: () => c.createNote(),
+                onPressed: () async {
+                  final created = await _guard(context, () => c.createNote());
+                  if (created && mounted && _tagFilter.isNotEmpty) {
+                    setState(() => _tagFilter = '');
+                  }
+                },
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('New note'),
               ),
@@ -954,18 +1013,18 @@ class _VaultShellState extends State<VaultShell> {
               ChoiceChip(
                 key: const Key('tag-filter-all'),
                 label: const Text('All'),
-                selected: _tagFilter.isEmpty,
+                selected: activeTag.isEmpty,
                 onSelected: (_) => setState(() => _tagFilter = ''),
               ),
               for (final tag in c.tags)
                 InputChip(
                   key: Key('tag-filter-${tag.name}'),
                   label: Text(tag.name),
-                  selected: _tagFilter == tag.id,
+                  selected: activeTag == tag.id,
                   onSelected: (_) => setState(() => _tagFilter = tag.id),
                   onDeleted: () async {
                     if (_tagFilter == tag.id) setState(() => _tagFilter = '');
-                    await c.deleteTag(tag.id);
+                    await _guard(context, () => c.deleteTag(tag.id));
                   },
                 ),
               ActionChip(
@@ -990,6 +1049,8 @@ class _VaultShellState extends State<VaultShell> {
                     itemBuilder: (context, i) {
                       final note = notes[i];
                       final tagIds = c.tagsForNote(note.id);
+                      final fav = c.favourites
+                          .any((f) => f.itemType == 'note' && f.itemId == note.id);
                       return ListTile(
                         leading: const _IconBadge(icon: Icons.sticky_note_2_outlined),
                         title: Text(note.title.isEmpty ? 'Untitled note' : note.title),
@@ -1020,14 +1081,16 @@ class _VaultShellState extends State<VaultShell> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
-                              tooltip: 'Toggle favourite',
-                              icon: const Icon(Icons.star_outline, size: 20),
-                              onPressed: () => c.toggleFavourite('note', note.id),
+                              key: Key('note-favourite-${note.id}'),
+                              tooltip: fav ? 'Remove favourite' : 'Add favourite',
+                              icon: Icon(fav ? Icons.star : Icons.star_outline, size: 20),
+                              onPressed: () =>
+                                  _guard(context, () => c.toggleFavourite('note', note.id)),
                             ),
                             IconButton(
                               tooltip: 'Delete',
                               icon: const Icon(Icons.delete_outline, size: 20),
-                              onPressed: () => c.deleteNote(note.id),
+                              onPressed: () => _guard(context, () => c.deleteNote(note.id)),
                             ),
                           ],
                         ),
@@ -1043,8 +1106,9 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _createTag(BuildContext context) async {
     final name = await _promptText(context, title: 'New tag', label: 'Tag name');
     if (name == null || name.trim().isEmpty) return;
+    if (!context.mounted) return;
     final colour = jidarColours[c.tags.length % jidarColours.length];
-    await c.createTag(name.trim(), colour);
+    await _guard(context, () => c.createTag(name.trim(), colour));
   }
 
   Future<void> _editNote(BuildContext context, VaultNote note) async {
@@ -1105,6 +1169,7 @@ class _VaultShellState extends State<VaultShell> {
           ),
           TextField(
             key: const Key('document-search'),
+            controller: _documentSearchCtrl,
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search, size: 20),
               hintText: 'Search titles, numbers, notes and custom fields',
@@ -1185,12 +1250,17 @@ class _VaultShellState extends State<VaultShell> {
         await _editDocument(context, doc);
         break;
       case 'favourite':
-        await c.toggleFavourite('document', doc.id);
+        await _guard(context, () => c.toggleFavourite('document', doc.id));
         break;
       case 'delete':
-        await c.deleteDocument(doc.id);
+        await _guard(context, () => c.deleteDocument(doc.id));
         break;
     }
+  }
+
+  void _clearDocumentSearch() {
+    _documentSearchCtrl.clear();
+    if (mounted) setState(() => _documentQuery = '');
   }
 
   String _mimeForScan(String name) {
@@ -1211,6 +1281,8 @@ class _VaultShellState extends State<VaultShell> {
     final knownFiles = {
       for (final f in c.files) f.id: f.name,
     };
+    String? validationError;
+    var fieldsVersion = 0;
 
     final saved = await showDialog<bool>(
       context: context,
@@ -1240,8 +1312,20 @@ class _VaultShellState extends State<VaultShell> {
                   TextField(
                     key: const Key('document-title'),
                     controller: titleCtrl,
+                    onChanged: (_) {
+                      if (validationError != null) setState(() => validationError = null);
+                    },
                     decoration: const InputDecoration(labelText: 'Title'),
                   ),
+                  if (validationError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        validationError!,
+                        key: const Key('document-error'),
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
                   const SizedBox(height: 8),
                   TextField(
                     key: const Key('document-number'),
@@ -1311,39 +1395,55 @@ class _VaultShellState extends State<VaultShell> {
                   ),
                   const SizedBox(height: 8),
                   Text('Custom fields', style: Theme.of(context).textTheme.labelLarge),
-                  for (var i = 0; i < fields.length; i++) ...[
-                    const SizedBox(height: 4),
-                    Row(
+                  KeyedSubtree(
+                    key: ValueKey(fieldsVersion),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: TextFormField(
-                            key: Key('doc-field-label-$i'),
-                            initialValue: fields[i].label,
-                            decoration: const InputDecoration(labelText: 'Label'),
-                            onChanged: (v) => fields[i] = DocumentField(label: v, value: fields[i].value),
+                        for (var i = 0; i < fields.length; i++) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  key: Key('doc-field-label-$i'),
+                                  initialValue: fields[i].label,
+                                  decoration: const InputDecoration(labelText: 'Label'),
+                                  onChanged: (v) =>
+                                      fields[i] = DocumentField(label: v, value: fields[i].value),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextFormField(
+                                  key: Key('doc-field-value-$i'),
+                                  initialValue: fields[i].value,
+                                  decoration: const InputDecoration(labelText: 'Value'),
+                                  onChanged: (v) =>
+                                      fields[i] = DocumentField(label: fields[i].label, value: v),
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: () => setState(() {
+                                  fields.removeAt(i);
+                                  fieldsVersion++;
+                                }),
+                                icon: const Icon(Icons.remove_circle_outline),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextFormField(
-                            key: Key('doc-field-value-$i'),
-                            initialValue: fields[i].value,
-                            decoration: const InputDecoration(labelText: 'Value'),
-                            onChanged: (v) => fields[i] = DocumentField(label: fields[i].label, value: v),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => setState(() => fields.removeAt(i)),
-                          icon: const Icon(Icons.remove_circle_outline),
-                        ),
+                        ],
                       ],
                     ),
-                  ],
+                  ),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       key: const Key('add-doc-field'),
-                      onPressed: () => setState(() => fields.add(const DocumentField(label: '', value: ''))),
+                      onPressed: () => setState(() {
+                        fields.add(const DocumentField(label: '', value: ''));
+                        fieldsVersion++;
+                      }),
                       icon: const Icon(Icons.add),
                       label: const Text('Add custom field'),
                     ),
@@ -1390,7 +1490,13 @@ class _VaultShellState extends State<VaultShell> {
             TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
             FilledButton(
               key: const Key('document-save'),
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                if (titleCtrl.text.trim().isEmpty) {
+                  setState(() => validationError = 'A title is required.');
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Save'),
             ),
           ],
@@ -1398,55 +1504,53 @@ class _VaultShellState extends State<VaultShell> {
       ),
     );
     if (saved != true) return;
-    if (titleCtrl.text.trim().isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('A title is required.')));
-      }
-      return;
-    }
     final cleanedFields = fields
         .where((f) => f.label.trim().isNotEmpty || f.value.trim().isNotEmpty)
         .map((f) => DocumentField(label: f.label.trim(), value: f.value.trim()))
         .toList();
-
-    VaultDocument? target;
-    if (existing == null) {
-      await c.createDocument(
-        category: category,
-        title: titleCtrl.text.trim(),
-        number: numberCtrl.text.trim(),
-        issueDate: issueDate,
-        expiry: expiry,
-        notes: notesCtrl.text,
-        customFields: cleanedFields,
-        folderId: folderId,
-      );
-      target = c.documents.where((d) => d.title == titleCtrl.text.trim()).lastOrNull;
-    } else {
-      await c.updateDocument(
-        existing.id,
-        folderId: folderId,
-        category: category,
-        title: titleCtrl.text.trim(),
-        number: numberCtrl.text.trim(),
-        issueDate: issueDate,
-        expiry: expiry,
-        notes: notesCtrl.text,
-        customFields: cleanedFields,
-      );
-      target = existing;
-    }
-    if (target != null && c.tags.isNotEmpty) {
-      final current = c.tagsForItem('document', target.id);
-      for (final tag in c.tags) {
-        final want = selectedTags.contains(tag.id);
-        final has = current.contains(tag.id);
-        if (want != has) {
-          await c.toggleItemTag('document', target.id, tag.id);
+    try {
+      VaultDocument? target;
+      if (existing == null) {
+        await c.createDocument(
+          category: category,
+          title: titleCtrl.text.trim(),
+          number: numberCtrl.text.trim(),
+          issueDate: issueDate,
+          expiry: expiry,
+          notes: notesCtrl.text,
+          customFields: cleanedFields,
+          folderId: folderId,
+        );
+        target = c.documents.where((d) => d.title == titleCtrl.text.trim()).lastOrNull;
+        _clearDocumentSearch();
+      } else {
+        await c.updateDocument(
+          existing.id,
+          folderId: folderId,
+          category: category,
+          title: titleCtrl.text.trim(),
+          number: numberCtrl.text.trim(),
+          issueDate: issueDate,
+          expiry: expiry,
+          notes: notesCtrl.text,
+          customFields: cleanedFields,
+        );
+        target = existing;
+      }
+      if (target != null && c.tags.isNotEmpty) {
+        final current = c.tagsForItem('document', target.id);
+        for (final tag in c.tags) {
+          final want = selectedTags.contains(tag.id);
+          final has = current.contains(tag.id);
+          if (want != has) {
+            await c.toggleItemTag('document', target.id, tag.id);
+          }
         }
       }
+      if (target != null && context.mounted) await _manageScans(context, target, knownFiles);
+    } catch (e) {
+      if (context.mounted) _toast(context, c.friendlyError(e));
     }
-    if (target != null && context.mounted) await _manageScans(context, target, knownFiles);
   }
 
   Future<void> _manageScans(
@@ -1482,8 +1586,12 @@ class _VaultShellState extends State<VaultShell> {
                           tooltip: 'Detach',
                           icon: const Icon(Icons.link_off),
                           onPressed: () async {
-                            await c.detachDocumentFile(doc.id, id);
-                            setState(() {});
+                            try {
+                              await c.detachDocumentFile(doc.id, id);
+                              if (context.mounted) setState(() {});
+                            } catch (e) {
+                              if (context.mounted) _toast(context, c.friendlyError(e));
+                            }
                           },
                         ),
                       ),
@@ -1491,18 +1599,27 @@ class _VaultShellState extends State<VaultShell> {
                   FilledButton.icon(
                     key: const Key('attach-scan'),
                     onPressed: () async {
-                      final picked = await _withPicker(() => openFiles(
-                        acceptedTypeGroups: const [XTypeGroup(label: 'All files')],
-                      )) ??
-                          const <XFile>[];
-                      for (final file in picked) {
-                        final bytes = await file.readAsBytes();
-                        final imported = await c.importFile(file.name, _mimeForScan(file.name), bytes);
-                        if (imported != null) {
-                          await c.attachDocumentFile(doc.id, imported.id);
+                      try {
+                        final picked = await _withPicker(() => openFiles(
+                              acceptedTypeGroups: const [XTypeGroup(label: 'All files')],
+                            )) ??
+                            const <XFile>[];
+                        for (final file in picked) {
+                          final bytes = await file.readAsBytes();
+                          final imported = await c.importFile(
+                            file.name,
+                            _mimeForScan(file.name),
+                            bytes,
+                          );
+                          if (imported != null) {
+                            knownFiles[imported.id] = file.name;
+                            await c.attachDocumentFile(doc.id, imported.id);
+                          }
                         }
+                        if (context.mounted) setState(() {});
+                      } catch (e) {
+                        if (context.mounted) _toast(context, c.friendlyError(e));
                       }
-                      setState(() {});
                     },
                     icon: const Icon(Icons.attach_file),
                     label: const Text('Attach scan'),
@@ -1536,6 +1653,19 @@ class _VaultShellState extends State<VaultShell> {
 
   void _toast(BuildContext context, String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _linkKindPlural(String kind) {
+    switch (kind) {
+      case 'youtube_video':
+        return 'videos';
+      case 'youtube_playlist':
+        return 'playlists';
+      case 'youtube_channel':
+        return 'channels';
+      default:
+        return 'web pages';
+    }
   }
 
   Widget _linkThumb(VaultLink link, {double size = 48, bool expand = false}) {
@@ -1593,8 +1723,12 @@ class _VaultShellState extends State<VaultShell> {
       final opened = await launchUrl(Uri.parse(link.url), mode: LaunchMode.externalApplication);
       if (!opened) throw Exception('no handler');
     } catch (_) {
-      await c.copyToClipboard(link.url);
-      if (context.mounted) _toast(context, 'Could not open the browser — link copied instead.');
+      try {
+        await c.copyToClipboard(link.url);
+        if (context.mounted) _toast(context, 'Could not open the browser — link copied instead.');
+      } catch (_) {
+        if (context.mounted) _toast(context, 'Could not open the link.');
+      }
     }
   }
 
@@ -1604,23 +1738,27 @@ class _VaultShellState extends State<VaultShell> {
       key: Key('link-menu-${link.id}'),
       tooltip: 'Link actions',
       onSelected: (action) async {
-        switch (action) {
-          case 'open':
-            await _openLink(context, link);
-          case 'copy':
-            await c.copyToClipboard(link.url);
-            if (context.mounted) _toast(context, 'Link copied.');
-          case 'refresh':
-            final error = await c.refreshLink(link.id);
-            if (context.mounted) {
-              _toast(context, error ?? 'Link details refreshed.');
-            }
-          case 'edit':
-            await _editLink(context, link);
-          case 'favourite':
-            await c.toggleFavourite('link', link.id);
-          case 'delete':
-            await c.deleteLink(link.id);
+        try {
+          switch (action) {
+            case 'open':
+              await _openLink(context, link);
+            case 'copy':
+              await c.copyToClipboard(link.url);
+              if (context.mounted) _toast(context, 'Link copied.');
+            case 'refresh':
+              final error = await c.refreshLink(link.id);
+              if (context.mounted) {
+                _toast(context, error ?? 'Link details refreshed.');
+              }
+            case 'edit':
+              await _editLink(context, link);
+            case 'favourite':
+              await c.toggleFavourite('link', link.id);
+            case 'delete':
+              await c.deleteLink(link.id);
+          }
+        } catch (e) {
+          if (context.mounted) _toast(context, c.friendlyError(e));
         }
       },
       itemBuilder: (_) => [
@@ -1710,9 +1848,10 @@ class _VaultShellState extends State<VaultShell> {
         hint: '',
       );
     }
-    final links = _linkKindFilter.isEmpty
+    final activeKind = linkKinds.contains(_linkKindFilter) ? _linkKindFilter : '';
+    final links = activeKind.isEmpty
         ? c.links
-        : c.links.where((l) => l.kind == _linkKindFilter).toList();
+        : c.links.where((l) => l.kind == activeKind).toList();
     final pendingCount = c.links.where((l) => l.status == 'pending').length;
     return Padding(
       padding: const EdgeInsets.all(jidarPagePadding),
@@ -1746,14 +1885,14 @@ class _VaultShellState extends State<VaultShell> {
               ChoiceChip(
                 key: const Key('link-filter-all'),
                 label: const Text('All'),
-                selected: _linkKindFilter.isEmpty,
+                selected: activeKind.isEmpty,
                 onSelected: (_) => setState(() => _linkKindFilter = ''),
               ),
               for (final kind in linkKinds)
                 ChoiceChip(
                   key: Key('link-filter-$kind'),
                   label: Text(linkKindLabel(kind)),
-                  selected: _linkKindFilter == kind,
+                  selected: activeKind == kind,
                   onSelected: (_) => setState(() => _linkKindFilter = kind),
                 ),
             ],
@@ -1762,8 +1901,8 @@ class _VaultShellState extends State<VaultShell> {
             const SizedBox(height: 10),
             Text(
               !c.fetchLinkMetadata
-                  ? 'Online metadata fetching is off. Links save locally as pending; '
-                      'you can still refresh one from its menu.'
+                  ? 'Online metadata fetching is off in Settings. Links save locally as pending; '
+                      'turn it on to refresh details.'
                   : '$pendingCount link${pendingCount == 1 ? '' : 's'} waiting for details. '
                       'Refresh from the link menu when you are online.',
               key: const Key('link-fetch-hint'),
@@ -1773,10 +1912,14 @@ class _VaultShellState extends State<VaultShell> {
           const SizedBox(height: jidarSectionGap),
           Expanded(
             child: links.isEmpty
-                ? const _EmptyState(
+                ? _EmptyState(
                     icon: Icons.link_outlined,
-                    title: 'No links saved yet.',
-                    hint: 'Save a link with the button above. Jidar can fetch titles when online fetching is on.',
+                    title: activeKind.isEmpty
+                        ? 'No links saved yet.'
+                        : 'No ${_linkKindPlural(activeKind)} saved yet.',
+                    hint: activeKind.isEmpty
+                        ? 'Save a link with the button above. Jidar can fetch titles when online fetching is on.'
+                        : 'Try another category or add a link with the button above.',
                   )
                 : c.viewMode == ItemViewMode.grid
                     ? GridView.builder(
@@ -1803,57 +1946,86 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _addLink(BuildContext context) async {
     final urlCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
+    String? validationError;
     final submitted = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add link'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                key: const Key('link-url'),
-                controller: urlCtrl,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'URL',
-                  hintText: 'https://…',
-                ),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) {
+          void submit() {
+            if (urlCtrl.text.trim().isEmpty) {
+              setState(() => validationError = 'Enter a link to save.');
+              return;
+            }
+            Navigator.pop(dialogContext, true);
+          }
+
+          return AlertDialog(
+            title: const Text('Add link'),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    key: const Key('link-url'),
+                    controller: urlCtrl,
+                    autofocus: true,
+                    onChanged: (_) {
+                      if (validationError != null) setState(() => validationError = null);
+                    },
+                    onSubmitted: (_) => submit(),
+                    decoration: const InputDecoration(
+                      labelText: 'URL',
+                      hintText: 'https://…',
+                    ),
+                  ),
+                  if (validationError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        validationError!,
+                        key: const Key('link-error'),
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('link-notes-field'),
+                    controller: notesCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Note (optional)'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
-              TextField(
-                key: const Key('link-notes-field'),
-                controller: notesCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(labelText: 'Note (optional)'),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+              FilledButton(
+                key: const Key('link-save'),
+                onPressed: submit,
+                child: const Text('Save'),
               ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            key: const Key('link-save'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
-          ),
-        ],
+          );
+        },
       ),
     );
-    if (submitted != true) return;
     final url = urlCtrl.text.trim();
+    final notes = notesCtrl.text.trim();
+    if (submitted != true) return;
     if (url.isEmpty) {
       if (context.mounted) _toast(context, 'Enter a link to save.');
       return;
     }
-    final error = await c.addLink(url, notes: notesCtrl.text.trim());
+    if (mounted) setState(() => _linkKindFilter = '');
+    final error = await c.addLink(url, notes: notes);
     if (error != null && context.mounted) _toast(context, error);
   }
 
   Future<void> _editLink(BuildContext context, VaultLink link) async {
     final titleCtrl = TextEditingController(text: link.title);
     final notesCtrl = TextEditingController(text: link.notes);
+    var saving = false;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -1901,11 +2073,16 @@ class _VaultShellState extends State<VaultShell> {
                       children: [
                         for (final tag in c.tags)
                           FilterChip(
+                            key: Key('link-tag-${tag.name}'),
                             label: Text(tag.name),
                             selected: c.tagsForItem('link', link.id).contains(tag.id),
                             onSelected: (_) async {
-                              await c.toggleItemTag('link', link.id, tag.id);
-                              setState(() {});
+                              try {
+                                await c.toggleItemTag('link', link.id, tag.id);
+                                if (context.mounted) setState(() {});
+                              } catch (e) {
+                                if (context.mounted) _toast(context, c.friendlyError(e));
+                              }
                             },
                           ),
                       ],
@@ -1921,16 +2098,29 @@ class _VaultShellState extends State<VaultShell> {
             ),
             FilledButton(
               key: const Key('link-update'),
-              onPressed: () async {
-                await c.updateLink(
-                  link.id,
-                  folderId: link.folderId,
-                  title: titleCtrl.text.trim(),
-                  notes: notesCtrl.text.trim(),
-                );
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-              },
-              child: const Text('Save'),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (saving) return;
+                      saving = true;
+                      setState(() {});
+                      try {
+                        await c.updateLink(
+                          link.id,
+                          folderId: link.folderId,
+                          title: titleCtrl.text.trim(),
+                          notes: notesCtrl.text.trim(),
+                        );
+                        if (dialogContext.mounted) Navigator.pop(dialogContext);
+                      } catch (e) {
+                        if (dialogContext.mounted) {
+                          saving = false;
+                          setState(() {});
+                          _toast(dialogContext, c.friendlyError(e));
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Saving…' : 'Save'),
             ),
           ],
         ),
@@ -2047,6 +2237,7 @@ class _VaultShellState extends State<VaultShell> {
           ),
           TextField(
             key: const Key('secret-search'),
+            controller: _secretSearchCtrl,
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search, size: 20),
               hintText: 'Search titles, usernames, URLs and notes',
@@ -2129,29 +2320,31 @@ class _VaultShellState extends State<VaultShell> {
         await _revealSecret(context, secret);
         break;
       case 'copy-username':
-        if (secret.username.isNotEmpty) {
-          await c.copyToClipboard(secret.username);
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Username copied.')));
-          }
+        if (secret.username.isEmpty) {
+          if (context.mounted) _toast(context, 'No username saved for this secret.');
+          break;
+        }
+        if (await _guard(context, () => c.copyToClipboard(secret.username)) && context.mounted) {
+          _toast(context, 'Username copied.');
         }
         break;
       case 'copy-url':
-        if (secret.url.isNotEmpty) {
-          await c.copyToClipboard(secret.url);
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('URL copied.')));
-          }
+        if (secret.url.isEmpty) {
+          if (context.mounted) _toast(context, 'No URL saved for this secret.');
+          break;
+        }
+        if (await _guard(context, () => c.copyToClipboard(secret.url)) && context.mounted) {
+          _toast(context, 'URL copied.');
         }
         break;
       case 'edit':
         await _editSecret(context, secret);
         break;
       case 'favourite':
-        await c.toggleFavourite('secret', secret.id);
+        await _guard(context, () => c.toggleFavourite('secret', secret.id));
         break;
       case 'delete':
-        await c.deleteSecret(secret.id);
+        await _guard(context, () => c.deleteSecret(secret.id));
         break;
     }
   }
@@ -2191,9 +2384,7 @@ class _VaultShellState extends State<VaultShell> {
     try {
       value = await c.revealSecret(secret.id, passphrase);
     } catch (e) {
-      error = e.toString().contains('InvalidCredentials') || e.toString().contains('invalid credentials')
-          ? 'Incorrect passphrase.'
-          : e.toString();
+      error = c.friendlyError(e);
     }
     if (!context.mounted) return;
     if (value == null) {
@@ -2208,8 +2399,12 @@ class _VaultShellState extends State<VaultShell> {
         actions: [
           TextButton(
             onPressed: () async {
-              await c.copyToClipboard(value!);
-              if (context.mounted) Navigator.of(context).pop();
+              try {
+                await c.copyToClipboard(value!);
+                if (context.mounted) Navigator.of(context).pop();
+              } catch (e) {
+                if (context.mounted) _toast(context, c.friendlyError(e));
+              }
             },
             child: const Text('Copy'),
           ),
@@ -2226,9 +2421,11 @@ class _VaultShellState extends State<VaultShell> {
       if (passphrase == null) return;
       try {
         value = await c.revealSecret(existing.id, passphrase);
-      } catch (_) {
+      } catch (e) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Incorrect passphrase.')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(c.friendlyError(e))),
+          );
         }
         return;
       }
@@ -2244,6 +2441,7 @@ class _VaultShellState extends State<VaultShell> {
     String folderId = existing?.folderId ?? '';
     int expiry = existing?.expiry ?? 0;
     final selectedTags = existing == null ? <String>{} : c.tagsForItem('secret', existing.id);
+    String? validationError;
 
     final saved = await showDialog<bool>(
       context: context,
@@ -2273,8 +2471,20 @@ class _VaultShellState extends State<VaultShell> {
                   TextField(
                     key: const Key('secret-title'),
                     controller: titleCtrl,
+                    onChanged: (_) {
+                      if (validationError != null) setState(() => validationError = null);
+                    },
                     decoration: const InputDecoration(labelText: 'Title'),
                   ),
+                  if (validationError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        validationError!,
+                        key: const Key('secret-error'),
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
                   const SizedBox(height: 8),
                   TextField(
                     key: const Key('secret-username'),
@@ -2374,7 +2584,13 @@ class _VaultShellState extends State<VaultShell> {
             TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
             FilledButton(
               key: const Key('secret-save'),
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                if (titleCtrl.text.trim().isEmpty) {
+                  setState(() => validationError = 'A title is required.');
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Save'),
             ),
           ],
@@ -2382,48 +2598,47 @@ class _VaultShellState extends State<VaultShell> {
       ),
     );
     if (saved != true) return;
-    if (titleCtrl.text.trim().isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('A title is required.')));
+    try {
+      VaultSecret? result;
+      if (existing == null) {
+        result = await c.createSecret(
+          kind: kind,
+          title: titleCtrl.text.trim(),
+          username: userCtrl.text,
+          value: valueCtrl.text,
+          url: urlCtrl.text.trim(),
+          notes: notesCtrl.text,
+          expiry: expiry,
+          folderId: folderId,
+        );
+        _secretSearchCtrl.clear();
+        if (mounted) setState(() => _secretQuery = '');
+      } else {
+        await c.updateSecret(
+          existing.id,
+          folderId: folderId,
+          kind: kind,
+          title: titleCtrl.text.trim(),
+          username: userCtrl.text,
+          value: valueCtrl.text,
+          url: urlCtrl.text.trim(),
+          notes: notesCtrl.text,
+          expiry: expiry,
+        );
+        result = existing;
       }
-      return;
-    }
-
-    VaultSecret? result;
-    if (existing == null) {
-      result = await c.createSecret(
-        kind: kind,
-        title: titleCtrl.text.trim(),
-        username: userCtrl.text,
-        value: valueCtrl.text,
-        url: urlCtrl.text.trim(),
-        notes: notesCtrl.text,
-        expiry: expiry,
-        folderId: folderId,
-      );
-    } else {
-      await c.updateSecret(
-        existing.id,
-        folderId: folderId,
-        kind: kind,
-        title: titleCtrl.text.trim(),
-        username: userCtrl.text,
-        value: valueCtrl.text,
-        url: urlCtrl.text.trim(),
-        notes: notesCtrl.text,
-        expiry: expiry,
-      );
-      result = existing;
-    }
-    if (result != null) {
-      final current = c.tagsForItem('secret', result.id);
-      for (final tag in c.tags) {
-        final want = selectedTags.contains(tag.id);
-        final has = current.contains(tag.id);
-        if (want != has) {
-          await c.toggleItemTag('secret', result.id, tag.id);
+      if (result != null) {
+        final current = c.tagsForItem('secret', result.id);
+        for (final tag in c.tags) {
+          final want = selectedTags.contains(tag.id);
+          final has = current.contains(tag.id);
+          if (want != has) {
+            await c.toggleItemTag('secret', result.id, tag.id);
+          }
         }
       }
+    } catch (e) {
+      if (context.mounted) _toast(context, c.friendlyError(e));
     }
   }
 
@@ -2436,6 +2651,7 @@ class _VaultShellState extends State<VaultShell> {
       for (final n in c.notes) 'note:${n.id}': n.title,
       for (final s in c.secrets) 'secret:${s.id}': s.title,
       for (final d in c.documents) 'document:${d.id}': d.title,
+      for (final l in c.links) 'link:${l.id}': l.displayTitle,
     };
     final entries = c.favourites
         .where((f) => titles.containsKey('${f.itemType}:${f.itemId}'))
@@ -2457,15 +2673,14 @@ class _VaultShellState extends State<VaultShell> {
                     children: [
                       for (final f in entries)
                         ListTile(
-                          leading: _IconBadge(
-                            icon: f.itemType == 'file'
-                                ? Icons.insert_drive_file_outlined
-                                : Icons.sticky_note_2_outlined,
-                          ),
+                          leading: _IconBadge(icon: _itemTypeIcon(f.itemType)),
                           title: Text(titles['${f.itemType}:${f.itemId}']!),
                           trailing: IconButton(
+                            key: Key('favourite-${f.itemType}-${f.itemId}'),
+                            tooltip: 'Remove favourite',
                             icon: Icon(Icons.star, color: theme.colorScheme.primary),
-                            onPressed: () => c.toggleFavourite(f.itemType, f.itemId),
+                            onPressed: () =>
+                                _guard(context, () => c.toggleFavourite(f.itemType, f.itemId)),
                           ),
                         ),
                     ],
@@ -2483,7 +2698,8 @@ class _VaultShellState extends State<VaultShell> {
         c.deletedSecrets.isEmpty &&
         c.deletedDocuments.isEmpty &&
         c.deletedLinks.isEmpty;
-    Widget deleteForever(IconData icon, VoidCallback onPressed) => IconButton(
+    Widget deleteForever(Key key, IconData icon, VoidCallback onPressed) => IconButton(
+          key: key,
           tooltip: 'Delete forever',
           icon: Icon(icon, size: 20, color: theme.colorScheme.error),
           onPressed: onPressed,
@@ -2511,10 +2727,15 @@ class _VaultShellState extends State<VaultShell> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               TextButton(
-                                onPressed: () => c.restoreFile(file.id),
+                                key: Key('restore-file-${file.id}'),
+                                onPressed: () => _guard(context, () => c.restoreFile(file.id)),
                                 child: const Text('Restore'),
                               ),
-                              deleteForever(Icons.delete_forever_outlined, () => c.purgeFile(file.id)),
+                              deleteForever(
+                                Key('purge-file-${file.id}'),
+                                Icons.delete_forever_outlined,
+                                () => _guard(context, () => c.purgeFile(file.id)),
+                              ),
                             ],
                           ),
                         ),
@@ -2526,10 +2747,15 @@ class _VaultShellState extends State<VaultShell> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               TextButton(
-                                onPressed: () => c.restoreNote(note.id),
+                                key: Key('restore-note-${note.id}'),
+                                onPressed: () => _guard(context, () => c.restoreNote(note.id)),
                                 child: const Text('Restore'),
                               ),
-                              deleteForever(Icons.delete_forever_outlined, () => c.purgeNote(note.id)),
+                              deleteForever(
+                                Key('purge-note-${note.id}'),
+                                Icons.delete_forever_outlined,
+                                () => _guard(context, () => c.purgeNote(note.id)),
+                              ),
                             ],
                           ),
                         ),
@@ -2541,12 +2767,14 @@ class _VaultShellState extends State<VaultShell> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               TextButton(
-                                onPressed: () => c.restoreDocument(doc.id),
+                                key: Key('restore-document-${doc.id}'),
+                                onPressed: () => _guard(context, () => c.restoreDocument(doc.id)),
                                 child: const Text('Restore'),
                               ),
                               deleteForever(
+                                Key('purge-document-${doc.id}'),
                                 Icons.delete_forever_outlined,
-                                () => c.purgeDocument(doc.id),
+                                () => _guard(context, () => c.purgeDocument(doc.id)),
                               ),
                             ],
                           ),
@@ -2559,12 +2787,14 @@ class _VaultShellState extends State<VaultShell> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               TextButton(
-                                onPressed: () => c.restoreSecret(secret.id),
+                                key: Key('restore-secret-${secret.id}'),
+                                onPressed: () => _guard(context, () => c.restoreSecret(secret.id)),
                                 child: const Text('Restore'),
                               ),
                               deleteForever(
+                                Key('purge-secret-${secret.id}'),
                                 Icons.delete_forever_outlined,
-                                () => c.purgeSecret(secret.id),
+                                () => _guard(context, () => c.purgeSecret(secret.id)),
                               ),
                             ],
                           ),
@@ -2577,10 +2807,15 @@ class _VaultShellState extends State<VaultShell> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               TextButton(
-                                onPressed: () => c.restoreLink(link.id),
+                                key: Key('restore-link-${link.id}'),
+                                onPressed: () => _guard(context, () => c.restoreLink(link.id)),
                                 child: const Text('Restore'),
                               ),
-                              deleteForever(Icons.delete_forever_outlined, () => c.purgeLink(link.id)),
+                              deleteForever(
+                                Key('purge-link-${link.id}'),
+                                Icons.delete_forever_outlined,
+                                () => _guard(context, () => c.purgeLink(link.id)),
+                              ),
                             ],
                           ),
                         ),
@@ -2609,36 +2844,40 @@ class _VaultShellState extends State<VaultShell> {
     }
   }
 
-  Widget _hitTile(BuildContext context, GlobalSearchHit hit) {
+  Widget _hitTile(BuildContext context, GlobalSearchHit hit, {VoidCallback? onTap}) {
     final theme = Theme.of(context);
     return ListTile(
       key: Key('hit-${hit.itemType}-${hit.itemId}'),
       leading: _IconBadge(icon: _itemTypeIcon(hit.itemType)),
       title: Text(hit.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: _mutedText(theme, '${itemTypeLabel(hit.itemType)} · ${hit.collectionName}', maxLines: 1),
-      onTap: () => _openHit(context, hit),
+      onTap: onTap ?? () => _openHit(context, hit),
     );
   }
 
   Future<void> _openHit(BuildContext context, GlobalSearchHit hit) async {
-    await c.focusHit(hit);
-    if (!context.mounted) return;
-    switch (hit.itemType) {
-      case 'note':
-        final note = c.notes.where((n) => n.id == hit.itemId).firstOrNull;
-        if (note != null) await _editNote(context, note);
-      case 'file':
-        final file = c.files.where((f) => f.id == hit.itemId).firstOrNull;
-        if (file != null) await _previewFile(context, file);
-      case 'document':
-        final doc = c.documents.where((d) => d.id == hit.itemId).firstOrNull;
-        if (doc != null) await _editDocument(context, doc);
-      case 'secret':
-        final secret = c.secrets.where((s) => s.id == hit.itemId).firstOrNull;
-        if (secret != null) await _editSecret(context, secret);
-      case 'link':
-        final link = c.links.where((l) => l.id == hit.itemId).firstOrNull;
-        if (link != null) await _editLink(context, link);
+    try {
+      await c.focusHit(hit);
+      if (!context.mounted) return;
+      switch (hit.itemType) {
+        case 'note':
+          final note = c.notes.where((n) => n.id == hit.itemId).firstOrNull;
+          if (note != null) await _editNote(context, note);
+        case 'file':
+          final file = c.files.where((f) => f.id == hit.itemId).firstOrNull;
+          if (file != null) await _previewFile(context, file);
+        case 'document':
+          final doc = c.documents.where((d) => d.id == hit.itemId).firstOrNull;
+          if (doc != null) await _editDocument(context, doc);
+        case 'secret':
+          final secret = c.secrets.where((s) => s.id == hit.itemId).firstOrNull;
+          if (secret != null) await _editSecret(context, secret);
+        case 'link':
+          final link = c.links.where((l) => l.id == hit.itemId).firstOrNull;
+          if (link != null) await _editLink(context, link);
+      }
+    } catch (e) {
+      if (context.mounted) _toast(context, c.friendlyError(e));
     }
   }
 
@@ -2860,14 +3099,17 @@ class _VaultShellState extends State<VaultShell> {
                             Icon(Icons.check_circle_outline, size: 18, color: theme.colorScheme.primary),
                           TextButton(
                             key: Key('run-smart-folder-${folder.name}'),
-                            onPressed: () => c.openSmartFolder(folder.id),
+                            onPressed: () async {
+                              final error = await c.openSmartFolder(folder.id);
+                              if (error != null && context.mounted) _toast(context, error);
+                            },
                             child: const Text('Open'),
                           ),
                           IconButton(
                             key: Key('delete-smart-folder-${folder.name}'),
                             tooltip: 'Delete smart folder',
                             icon: const Icon(Icons.delete_outline, size: 20),
-                            onPressed: () => c.deleteSmartFolder(folder.id),
+                            onPressed: () => _guard(context, () => c.deleteSmartFolder(folder.id)),
                           ),
                         ],
                       ),
@@ -2903,7 +3145,7 @@ class _VaultShellState extends State<VaultShell> {
               IconButton(
                 key: const Key('recent-refresh'),
                 tooltip: 'Refresh',
-                onPressed: () => c.loadRecent(),
+                onPressed: () => _guard(context, c.loadRecent),
                 icon: const Icon(Icons.refresh),
               ),
             ],
@@ -2929,11 +3171,54 @@ class _VaultShellState extends State<VaultShell> {
   Future<void> _quickOpen(BuildContext context) async {
     final field = TextEditingController();
     List<GlobalSearchHit> hits = [];
-    await showDialog<void>(
+    int seq = 0;
+    String lastQuery = '';
+    final selected = await showDialog<GlobalSearchHit>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setState) {
           final theme = Theme.of(context);
+          Future<void> search(String value) async {
+            final query = value.trim();
+            final mine = ++seq;
+            if (query.isEmpty) {
+              if (dialogContext.mounted) {
+                setState(() {
+                  hits = [];
+                  lastQuery = '';
+                });
+              }
+              return;
+            }
+            List<GlobalSearchHit> found;
+            try {
+              found = await c.quickSearch(query);
+            } catch (_) {
+              found = [];
+            }
+            if (mine != seq || !dialogContext.mounted) return;
+            setState(() {
+              hits = found;
+              lastQuery = query;
+            });
+          }
+
+          Future<void> submit() async {
+            final query = field.text.trim();
+            if (query.isEmpty) return;
+            var found = hits;
+            if (found.isEmpty || lastQuery != query) {
+              try {
+                found = await c.quickSearch(query);
+              } catch (_) {
+                found = [];
+              }
+            }
+            if (found.isNotEmpty && dialogContext.mounted) {
+              Navigator.of(dialogContext).pop(found.first);
+            }
+          }
+
           return Dialog(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 580, maxHeight: 500),
@@ -2950,17 +3235,8 @@ class _VaultShellState extends State<VaultShell> {
                         prefixIcon: Icon(Icons.bolt_outlined, size: 20),
                         hintText: 'Jump to any item in any collection…',
                       ),
-                      onChanged: (v) async {
-                        final found = await c.quickSearch(v);
-                        if (context.mounted) setState(() => hits = found);
-                      },
-                      onSubmitted: (_) async {
-                        if (hits.isNotEmpty) {
-                          final hit = hits.first;
-                          Navigator.pop(dialogContext);
-                          await _openHit(context, hit);
-                        }
-                      },
+                      onChanged: search,
+                      onSubmitted: (_) => submit(),
                     ),
                     const SizedBox(height: 10),
                     Flexible(
@@ -2978,7 +3254,12 @@ class _VaultShellState extends State<VaultShell> {
                           : ListView(
                               shrinkWrap: true,
                               children: [
-                                for (final hit in hits.take(12)) _hitTile(context, hit),
+                                for (final hit in hits.take(12))
+                                  _hitTile(
+                                    context,
+                                    hit,
+                                    onTap: () => Navigator.of(dialogContext).pop(hit),
+                                  ),
                               ],
                             ),
                     ),
@@ -2990,7 +3271,10 @@ class _VaultShellState extends State<VaultShell> {
         },
       ),
     );
+    if (selected == null || !context.mounted) return;
+    await _openHit(context, selected);
   }
+
 
   // -------------------------------------------------------------- settings
 
@@ -3067,9 +3351,10 @@ class _VaultShellState extends State<VaultShell> {
               ),
               trailing: Switch(
                 value: c.fetchLinkMetadata,
-                onChanged: (v) => c.setFetchLinkMetadata(v),
+                onChanged: (v) => _guard(context, () => c.setFetchLinkMetadata(v)),
               ),
-              onTap: () => c.setFetchLinkMetadata(!c.fetchLinkMetadata),
+              onTap: () =>
+                  _guard(context, () => c.setFetchLinkMetadata(!c.fetchLinkMetadata)),
             ),
           ],
         ),
@@ -3094,18 +3379,27 @@ class _VaultShellState extends State<VaultShell> {
                   ? null
                   : TextButton(
                       key: Key(c.helloEnrolled ? 'hello-disable' : 'hello-enable'),
-                      onPressed: () async {
-                        if (c.helloEnrolled) {
-                          await c.disableHello();
-                          if (context.mounted) _toast(context, '${c.biometricLabel} removed.');
-                        } else {
-                          final error = await c.enrollHello();
-                          if (context.mounted) {
-                            _toast(context, error ?? '${c.biometricLabel} enabled.');
-                          }
-                        }
-                      },
-                      child: Text(c.helloEnrolled ? 'Disable' : 'Enable'),
+                      onPressed: _helloBusy
+                          ? null
+                          : () async {
+                              setState(() => _helloBusy = true);
+                              try {
+                                if (c.helloEnrolled) {
+                                  await c.disableHello();
+                                  if (context.mounted) _toast(context, '${c.biometricLabel} removed.');
+                                } else {
+                                  final error = await c.enrollHello();
+                                  if (context.mounted) {
+                                    _toast(context, error ?? '${c.biometricLabel} enabled.');
+                                  }
+                                }
+                              } catch (e) {
+                                if (context.mounted) _toast(context, c.friendlyError(e));
+                              } finally {
+                                if (mounted) setState(() => _helloBusy = false);
+                              }
+                            },
+                      child: Text(_helloBusy ? 'Working…' : (c.helloEnrolled ? 'Disable' : 'Enable')),
                     ),
             ),
             const Divider(height: 1),
@@ -3132,7 +3426,7 @@ class _VaultShellState extends State<VaultShell> {
                   DropdownMenuItem(value: 120, child: Text('2 min')),
                 ],
                 onChanged: (v) {
-                  if (v != null) c.setClipboardClearSeconds(v);
+                  if (v != null) _guard(context, () => c.setClipboardClearSeconds(v));
                 },
               ),
             ),
@@ -3147,9 +3441,9 @@ class _VaultShellState extends State<VaultShell> {
               ),
               trailing: Switch(
                 value: c.hideFromCapture,
-                onChanged: (v) => c.setHideFromCapture(v),
+                onChanged: (v) => _guard(context, () => c.setHideFromCapture(v)),
               ),
-              onTap: () => c.setHideFromCapture(!c.hideFromCapture),
+              onTap: () => _guard(context, () => c.setHideFromCapture(!c.hideFromCapture)),
             ),
             const Divider(height: 1),
             ListTile(
@@ -3162,9 +3456,9 @@ class _VaultShellState extends State<VaultShell> {
               ),
               trailing: Switch(
                 value: c.expiryReminders,
-                onChanged: (v) => c.setExpiryReminders(v),
+                onChanged: (v) => _guard(context, () => c.setExpiryReminders(v)),
               ),
-              onTap: () => c.setExpiryReminders(!c.expiryReminders),
+              onTap: () => _guard(context, () => c.setExpiryReminders(!c.expiryReminders)),
             ),
             if (c.expiryReminders) ...[
               const Divider(height: 1),
@@ -3175,9 +3469,10 @@ class _VaultShellState extends State<VaultShell> {
                 subtitle: _mutedText(theme, 'Off: reminders only say how many items are due soon.'),
                 trailing: Switch(
                   value: c.notificationTitles,
-                  onChanged: (v) => c.setNotificationTitles(v),
+                  onChanged: (v) => _guard(context, () => c.setNotificationTitles(v)),
                 ),
-                onTap: () => c.setNotificationTitles(!c.notificationTitles),
+                onTap: () =>
+                    _guard(context, () => c.setNotificationTitles(!c.notificationTitles)),
               ),
             ],
             const Divider(height: 1),
@@ -3191,9 +3486,9 @@ class _VaultShellState extends State<VaultShell> {
               ),
               trailing: Switch(
                 value: c.trayEnabled,
-                onChanged: (v) => c.setTrayEnabled(v),
+                onChanged: (v) => _guard(context, () => c.setTrayEnabled(v)),
               ),
-              onTap: () => c.setTrayEnabled(!c.trayEnabled),
+              onTap: () => _guard(context, () => c.setTrayEnabled(!c.trayEnabled)),
             ),
           ],
         ),
@@ -3267,7 +3562,7 @@ class _VaultShellState extends State<VaultShell> {
                       DropdownMenuItem(value: 0, child: Text('Never')),
                     ],
                     onChanged: (v) {
-                      if (v != null) c.setAutoLockSeconds(v);
+                      if (v != null) _guard(context, () => c.setAutoLockSeconds(v));
                     },
                   ),
                 ],
@@ -3300,16 +3595,17 @@ class _VaultShellState extends State<VaultShell> {
     );
   }
 
+
   Future<void> _showAbout(BuildContext context) async {
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Jidar'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Version $kJidarVersion', style: Theme.of(context).textTheme.titleSmall),
+            Text('Version $kJidarVersion', style: Theme.of(dialogContext).textTheme.titleSmall),
             const SizedBox(height: 8),
             const Text(
               'An offline-first personal security vault. Your files, documents, secrets, notes and '
@@ -3325,7 +3621,7 @@ class _VaultShellState extends State<VaultShell> {
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.of(context).pop();
+              Navigator.of(dialogContext).pop();
               showLicensePage(
                 context: context,
                 applicationName: 'Jidar',
@@ -3334,7 +3630,10 @@ class _VaultShellState extends State<VaultShell> {
             },
             child: const Text('Licences'),
           ),
-          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
         ],
       ),
     );
@@ -3363,14 +3662,21 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _backupNow(BuildContext context) async {
+    if (c.activity != null) return;
     final now = DateTime.now();
     final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
-    final location = await _withPicker(() => getSaveLocation(
-      suggestedName: 'jidar-backup-$stamp.jbkp',
-      acceptedTypeGroups: const [
-        XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
-      ],
-    ));
+    FileSaveLocation? location;
+    try {
+      location = await _withPicker(() => getSaveLocation(
+            suggestedName: 'jidar-backup-$stamp.jbkp',
+            acceptedTypeGroups: const [
+              XTypeGroup(label: 'Jidar backup', extensions: ['jbkp']),
+            ],
+          ));
+    } catch (e) {
+      if (context.mounted) _toast(context, 'Could not open the save dialog: ${c.friendlyError(e)}');
+      return;
+    }
     if (location == null) return;
     try {
       final info = await c.createBackup(location.path);
@@ -3449,7 +3755,14 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _verifyBackup(BuildContext context) async {
-    final file = await _pickBackup(context);
+    if (c.activity != null) return;
+    XFile? file;
+    try {
+      file = await _pickBackup(context);
+    } catch (e) {
+      if (context.mounted) _toast(context, 'Could not open the backup picker: ${c.friendlyError(e)}');
+      return;
+    }
     if (file == null || !context.mounted) return;
     final secret = await _promptSecret(context, title: 'Verify backup');
     if (secret == null) return;
@@ -3476,9 +3789,17 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _restoreBackup(BuildContext context) async {
-    final file = await _pickBackup(context);
-    if (file == null) return;
-    final destinationDir = await _withPicker(() => getDirectoryPath(confirmButtonText: 'Restore here'));
+    if (c.activity != null) return;
+    XFile? file;
+    String? destinationDir;
+    try {
+      file = await _pickBackup(context);
+      if (file == null) return;
+      destinationDir = await _withPicker(() => getDirectoryPath(confirmButtonText: 'Restore here'));
+    } catch (e) {
+      if (context.mounted) _toast(context, 'Could not open the restore picker: ${c.friendlyError(e)}');
+      return;
+    }
     if (destinationDir == null || !context.mounted) return;
     final secret = await _promptSecret(context, title: 'Restore backup');
     if (secret == null) return;
@@ -3657,23 +3978,55 @@ class _VaultShellState extends State<VaultShell> {
     String initial = '',
   }) async {
     final field = TextEditingController(text: initial);
+    String? validationError;
     final result = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          key: const Key('prompt-text-field'),
-          controller: field,
-          autofocus: true,
-          decoration: InputDecoration(labelText: label),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(field.text),
-            child: const Text('Save'),
-          ),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) {
+          void submit() {
+            if (field.text.trim().isEmpty) {
+              setState(() => validationError = 'Enter a name.');
+              return;
+            }
+            Navigator.of(dialogContext).pop(field.text);
+          }
+
+          return AlertDialog(
+            title: Text(title),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  key: const Key('prompt-text-field'),
+                  controller: field,
+                  autofocus: true,
+                  onChanged: (_) {
+                    if (validationError != null) setState(() => validationError = null);
+                  },
+                  onSubmitted: (_) => submit(),
+                  decoration: InputDecoration(labelText: label),
+                ),
+                if (validationError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      validationError!,
+                      key: const Key('prompt-error'),
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(onPressed: submit, child: const Text('Save')),
+            ],
+          );
+        },
       ),
     );
     return result;
@@ -3780,7 +4133,17 @@ class _Sidebar extends StatelessWidget {
                             ),
                           ),
                           title: Text(collection.name, overflow: TextOverflow.ellipsis),
-                          onTap: () => c.selectCollection(collection.id),
+                          onTap: () async {
+                            try {
+                              await c.selectCollection(collection.id);
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(c.friendlyError(e))),
+                                );
+                              }
+                            }
+                          },
                           trailing: PopupMenuButton<String>(
                             icon: Icon(
                               Icons.more_horiz,
@@ -3869,96 +4232,169 @@ class _Sidebar extends StatelessWidget {
     final nameController = TextEditingController();
     String icon = 'shield';
     String colour = jidarColours.first;
+    String? validationError;
     final created = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('New collection'),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  key: const Key('collection-name-field'),
-                  controller: nameController,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Name'),
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final n in jidarIconNames)
-                      ChoiceChip(
-                        label: Icon(jidarIcon(n), size: 18),
-                        selected: icon == n,
-                        showCheckmark: false,
-                        onSelected: (_) => setState(() => icon = n),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) {
+          void submit() {
+            if (nameController.text.trim().isEmpty) {
+              setState(() => validationError = 'Enter a collection name.');
+              return;
+            }
+            Navigator.of(dialogContext).pop(true);
+          }
+
+          return AlertDialog(
+            title: const Text('New collection'),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    key: const Key('collection-name-field'),
+                    controller: nameController,
+                    autofocus: true,
+                    onChanged: (_) {
+                      if (validationError != null) setState(() => validationError = null);
+                    },
+                    onSubmitted: (_) => submit(),
+                    decoration: const InputDecoration(labelText: 'Name'),
+                  ),
+                  if (validationError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        validationError!,
+                        key: const Key('collection-error'),
+                        style: TextStyle(color: Theme.of(context).colorScheme.error),
                       ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final c in jidarColours)
-                      GestureDetector(
-                        onTap: () => setState(() => colour = c),
-                        child: CircleAvatar(
-                          radius: 14,
-                          backgroundColor: jidarColour(c),
-                          child: colour == c
-                              ? Icon(Icons.check, size: 14, color: onJidarColour(jidarColour(c)))
-                              : null,
+                    ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final n in jidarIconNames)
+                        ChoiceChip(
+                          label: Icon(jidarIcon(n), size: 18),
+                          selected: icon == n,
+                          showCheckmark: false,
+                          onSelected: (_) => setState(() => icon = n),
                         ),
-                      ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final c in jidarColours)
+                        GestureDetector(
+                          onTap: () => setState(() => colour = c),
+                          child: CircleAvatar(
+                            radius: 14,
+                            backgroundColor: jidarColour(c),
+                            child: colour == c
+                                ? Icon(Icons.check, size: 14, color: onJidarColour(jidarColour(c)))
+                                : null,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-            FilledButton(
-              key: const Key('collection-save'),
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Create'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const Key('collection-save'),
+                onPressed: submit,
+                child: const Text('Create'),
+              ),
+            ],
+          );
+        },
       ),
     );
-    if (created == true && nameController.text.trim().isNotEmpty) {
+    if (created != true || nameController.text.trim().isEmpty) return;
+    try {
       await controller.createCollection(nameController.text.trim(), icon, colour);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(controller.friendlyError(e))),
+        );
+      }
     }
   }
 
   Future<void> _renameCollection(BuildContext context, VaultCollection collection) async {
     final field = TextEditingController(text: collection.name);
+    String? validationError;
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename collection'),
-        content: TextField(
-          key: const Key('rename-collection-field'),
-          controller: field,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Name'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(field.text),
-            child: const Text('Save'),
-          ),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) {
+          void submit() {
+            if (field.text.trim().isEmpty) {
+              setState(() => validationError = 'Enter a collection name.');
+              return;
+            }
+            Navigator.of(dialogContext).pop(field.text);
+          }
+
+          return AlertDialog(
+            title: const Text('Rename collection'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  key: const Key('rename-collection-field'),
+                  controller: field,
+                  autofocus: true,
+                  onChanged: (_) {
+                    if (validationError != null) setState(() => validationError = null);
+                  },
+                  onSubmitted: (_) => submit(),
+                  decoration: const InputDecoration(labelText: 'Name'),
+                ),
+                if (validationError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      validationError!,
+                      key: const Key('rename-collection-error'),
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(onPressed: submit, child: const Text('Save')),
+            ],
+          );
+        },
       ),
     );
-    if (name != null && name.trim().isNotEmpty) {
+    if (name == null || name.trim().isEmpty) return;
+    try {
       await controller.renameCollection(collection.id, name.trim());
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(controller.friendlyError(e))),
+        );
+      }
     }
   }
 }
@@ -3977,7 +4413,10 @@ class _NoteEditorState extends State<_NoteEditor> {
   late final TextEditingController _title;
   late final TextEditingController _body;
   Timer? _debounce;
-  bool _saving = false;
+  Future<bool>? _saveFuture;
+  bool _dirty = false;
+  bool _saveAgain = false;
+  String? _saveError;
   bool _preview = false;
   late Set<String> _attached;
 
@@ -3991,9 +4430,20 @@ class _NoteEditorState extends State<_NoteEditor> {
     _body.addListener(_scheduleSave);
   }
 
+  void _reportError(Object e) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(widget.controller.friendlyError(e))),
+    );
+  }
+
   Future<void> _toggleTag(String tagId) async {
-    await widget.controller.toggleNoteTag(widget.note.id, tagId);
-    if (mounted) setState(() => _attached = widget.controller.tagsForNote(widget.note.id));
+    try {
+      await widget.controller.toggleNoteTag(widget.note.id, tagId);
+      if (mounted) setState(() => _attached = widget.controller.tagsForNote(widget.note.id));
+    } catch (e) {
+      _reportError(e);
+    }
   }
 
   Future<void> _newTag() async {
@@ -4020,14 +4470,23 @@ class _NoteEditorState extends State<_NoteEditor> {
     if (name == null || name.trim().isEmpty) return;
     final controller = widget.controller;
     final colour = jidarColours[controller.tags.length % jidarColours.length];
-    await controller.createTag(name.trim(), colour);
-    final created = controller.tags.where((t) => t.name == name.trim()).lastOrNull;
-    if (created != null) await _toggleTag(created.id);
+    try {
+      await controller.createTag(name.trim(), colour);
+      final created = controller.tags.where((t) => t.name == name.trim()).lastOrNull;
+      if (created != null) await _toggleTag(created.id);
+    } catch (e) {
+      _reportError(e);
+    }
   }
 
   void _scheduleSave() {
+    _dirty = true;
+    _saveError = null;
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 700), _save);
+    _debounce = Timer(const Duration(milliseconds: 700), () {
+      _debounce = null;
+      _save();
+    });
   }
 
   void _wrapSelection(String before, String after) {
@@ -4062,19 +4521,56 @@ class _NoteEditorState extends State<_NoteEditor> {
     );
   }
 
-  Future<void> _save() async {
-    if (_saving) return;
-    _saving = true;
-    try {
-      await widget.controller.updateNote(widget.note.id, _title.text, _body.text);
-    } finally {
-      _saving = false;
+  Future<bool> _save() {
+    _debounce?.cancel();
+    _debounce = null;
+    final inFlight = _saveFuture;
+    if (inFlight != null) {
+      _saveAgain = true;
+      return inFlight;
     }
+    if (!_dirty) return Future.value(true);
+    final future = _performSave();
+    _saveFuture = future;
+    future.whenComplete(() {
+      if (identical(_saveFuture, future)) _saveFuture = null;
+    });
+    return future;
+  }
+
+  Future<bool> _performSave() async {
+    var ok = true;
+    do {
+      _saveAgain = false;
+      if (!_dirty) continue;
+      _dirty = false;
+      final title = _title.text;
+      final body = _body.text;
+      try {
+        await widget.controller.updateNote(widget.note.id, title, body);
+        _saveError = null;
+      } catch (e) {
+        _dirty = true;
+        _saveError = widget.controller.friendlyError(e);
+        ok = false;
+        break;
+      }
+    } while (_dirty || _saveAgain);
+    if (mounted) setState(() {});
+    return ok;
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    if (_dirty && _saveFuture == null) {
+      final title = _title.text;
+      final body = _body.text;
+      _dirty = false;
+      unawaited(
+        widget.controller.updateNote(widget.note.id, title, body).catchError((Object _) {}),
+      );
+    }
     _title.dispose();
     _body.dispose();
     super.dispose();
@@ -4183,13 +4679,27 @@ class _NoteEditorState extends State<_NoteEditor> {
                       ),
               ),
               const SizedBox(height: 12),
+              if (_saveError != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _saveError!,
+                      key: const Key('note-save-error'),
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+                ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
                     onPressed: () async {
-                      await _save();
-                      if (context.mounted) Navigator.of(context).pop();
+                      final saved = await _save();
+                      if (mounted && saved && context.mounted) {
+                        Navigator.of(context).pop();
+                      }
                     },
                     child: const Text('Close'),
                   ),
@@ -4285,31 +4795,20 @@ class _HoverCardState extends State<_HoverCard> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        decoration: BoxDecoration(
-          color: _hovered ? tokens.hoverSurface : tokens.card,
+      child: Card(
+        margin: EdgeInsets.zero,
+        elevation: _hovered ? 4 : 1,
+        shadowColor: tokens.cardShadow,
+        surfaceTintColor: jidarTransparent,
+        color: _hovered ? tokens.hoverSurface : tokens.card,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(jidarRadiusLg),
-          border: Border.all(color: _hovered ? tokens.cardHoverBorder : tokens.cardBorder),
-          boxShadow: [
-            BoxShadow(
-              color: tokens.cardShadow,
-              blurRadius: _hovered ? 20 : 10,
-              offset: Offset(0, _hovered ? 8 : 3),
-              spreadRadius: _hovered ? -4 : -2,
-            ),
-          ],
+          side: BorderSide(color: _hovered ? tokens.cardHoverBorder : tokens.cardBorder),
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(jidarRadiusLg),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: widget.onTap,
-              child: widget.child,
-            ),
-          ),
+        child: InkWell(
+          onTap: widget.onTap,
+          child: widget.child,
         ),
       ),
     );

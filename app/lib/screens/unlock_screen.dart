@@ -96,6 +96,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
                                   hintText: 'Enter your 24 words separated by spaces',
                                   maxLines: 3,
                                   prefixIcon: Icons.key_outlined,
+                                  onSubmitted: (_) => _submit(),
                                 )
                               : _UnlockField(
                                   key: const ValueKey('passphrase-field'),

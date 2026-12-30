@@ -456,7 +456,10 @@ class FakeVaultBackend implements VaultBackend {
 
   @override
   Future<void> addFavourite(int handle, String collectionId, String itemType, String itemId) async {
-    _favourites[_vault(handle)]!.add(Favourite(itemType: itemType, itemId: itemId));
+    final list = _favourites[_vault(handle)]!;
+    if (!list.any((f) => f.itemType == itemType && f.itemId == itemId)) {
+      list.add(Favourite(itemType: itemType, itemId: itemId));
+    }
   }
 
   @override
@@ -495,6 +498,7 @@ class FakeVaultBackend implements VaultBackend {
     final vault = _vault(handle);
     _tags[vault]?.removeWhere((t) => t.id == tagId);
     _noteTags[vault]?.removeWhere((nt) => nt.tagId == tagId);
+    _itemTags[vault]?.removeWhere((t) => t.tagId == tagId);
   }
 
   @override
@@ -1058,6 +1062,9 @@ class FakeVaultBackend implements VaultBackend {
   @override
   Future<VaultLink> enrichLink(int handle, String linkId) async {
     final vault = _vault(handle);
+    if ((_settings[vault]?['fetch_link_metadata'] ?? 'true') == 'false') {
+      throw StateError('metadata fetching is disabled');
+    }
     final list = _links[vault]!;
     final i = list.indexWhere((l) => l.id == linkId);
     if (i < 0) throw StateError('Link not found');

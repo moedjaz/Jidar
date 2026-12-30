@@ -52,6 +52,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Future<void> _createVault() async {
+    if (_creating) return;
     if (_passphrase.text.length < 8) {
       setState(() => _error = 'Use at least 8 characters.');
       return;
@@ -101,6 +102,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Future<void> _finish() async {
+    if (_verified) return;
     final ok = _verifyIndices.every((i) => _choices[i] == _words[i]);
     if (!ok) {
       setState(() => _error = 'That is not quite right. Check your saved phrase and try again.');
@@ -236,6 +238,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         key: const Key('confirm-field'),
         controller: _confirm,
         obscureText: true,
+        onSubmitted: (_) {
+          if (!_creating) _createVault();
+        },
         decoration: const InputDecoration(labelText: 'Confirm passphrase'),
       ),
       if (hint != null) ...[
