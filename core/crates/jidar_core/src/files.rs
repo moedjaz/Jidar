@@ -3,7 +3,7 @@ use zeroize::Zeroizing;
 
 use crate::blob::{BlobMeta, BlobStore};
 use crate::db::{meta_aad, open_opt_text, open_text, seal_opt_text, seal_text};
-use crate::crypto::random_hex;
+use crate::crypto::{hkdf_derive, random_hex};
 use crate::error::{JidarError, Result};
 use crate::header::{now_unix, BLOBS_DIR};
 use crate::vault::Session;
@@ -161,6 +161,69 @@ impl Session {
         self.blob_store().verify(&file_key, &meta)
     }
 
+    fn file_thumbnail_key(&self) -> Result<Zeroizing<[u8; crate::crypto::KEY_LEN]>> {
+        Ok(hkdf_derive(
+            self.master()?.as_bytes(),
+            b"jidar/file-thumbnail-key/v1",
+        ))
+    }
+
+    /// Encrypts a display thumbnail into the blob store and links it to the file.
+    /// The thumbnail is small, derived-key encrypted like link thumbnails, and
+    /// never written to disk in plaintext.
+    pub fn set_file_thumbnail(&self, file_id: &str, data: &[u8]) -> Result<()> {
+        if data.is_empty() {
+            return Err(JidarError::Storage("thumbnail is empty".into()));
+        }
+        if data.len() > MAX_FILE_THUMBNAIL_BYTES {
+            return Err(JidarError::Storage("thumbnail is too large".into()));
+        }
+        let old: Option<String> = self
+            .conn()?
+            .query_row(
+                "SELECT thumbnail_blob_id FROM files WHERE id = ?1",
+                params![file_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| JidarError::NotFound(format!("file {file_id}")))?;
+        let key = self.file_thumbnail_key()?;
+        let blob_id = random_hex(16);
+        self.blob_store().write(&key, &blob_id, data)?;
+        let changed = self
+            .conn()?
+            .execute(
+                "UPDATE files SET thumbnail_blob_id = ?2 WHERE id = ?1",
+                params![file_id, blob_id],
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if changed == 0 {
+            let _ = self.blob_store().delete(&blob_id);
+            return Err(JidarError::NotFound(format!("file {file_id}")));
+        }
+        if let Some(old_id) = old {
+            let _ = self.blob_store().delete(&old_id);
+        }
+        Ok(())
+    }
+
+    /// Decrypts the stored thumbnail for a file, or `None` when it has none.
+    pub fn read_file_thumbnail(&self, file_id: &str) -> Result<Option<Vec<u8>>> {
+        let blob_id: Option<String> = self
+            .conn()?
+            .query_row(
+                "SELECT thumbnail_blob_id FROM files WHERE id = ?1",
+                params![file_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| JidarError::NotFound(format!("file {file_id}")))?;
+        let Some(blob_id) = blob_id else {
+            return Ok(None);
+        };
+        let key = self.file_thumbnail_key()?;
+        let data = self.blob_store().read_by_id(&key, &blob_id)?;
+        Ok(Some(data.to_vec()))
+    }
+
     pub fn list_files(
         &self,
         collection_id: &str,
@@ -259,8 +322,18 @@ impl Session {
         Ok(())
     }
 
-    /// Permanently removes a file record, its wrapped key, and its encrypted blob.
+    /// Permanently removes a file record, its wrapped key, its thumbnail blob and
+    /// its encrypted blob.
     pub fn purge_file(&self, file_id: &str) -> Result<()> {
+        let thumb: Option<String> = self
+            .conn()?
+            .query_row(
+                "SELECT thumbnail_blob_id FROM files WHERE id = ?1",
+                params![file_id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
         let changed = self
             .conn()?
             .execute("DELETE FROM files WHERE id = ?1", params![file_id])
@@ -269,6 +342,9 @@ impl Session {
             return Err(JidarError::NotFound(format!("file {file_id}")));
         }
         self.blob_store().delete(file_id)?;
+        if let Some(id) = thumb {
+            let _ = self.blob_store().delete(&id);
+        }
         let _ = self.conn()?.execute("DELETE FROM fts_files WHERE item_id = ?1", params![file_id]);
         Ok(())
     }
@@ -377,6 +453,9 @@ impl Session {
         })
     }
 }
+
+/// Display thumbnails are bounded so a card cannot push an arbitrary blob into the vault.
+const MAX_FILE_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
 
 /// Aggregate storage figures for a collection.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -742,6 +742,66 @@ fn api_folders_create_list_rename_move_delete_and_reopen() {
 }
 
 #[test]
+fn file_thumbnails_are_encrypted_in_the_vault_blob_store() {
+    let (vault, _phrase, dir) = create_vault("file-thumbnails");
+    let session = vault.unlock("correct horse battery staple").unwrap();
+    let collection = session
+        .create_collection("Work", "folder", "#3F6B5C", 0)
+        .unwrap();
+    let file = session
+        .import_file(&collection.id, "photo.png", Some("image/png"), b"source image bytes")
+        .unwrap();
+
+    assert!(session.read_file_thumbnail(&file.id).unwrap().is_none());
+
+    let thumb = b"tiny-png-thumbnail-marker-0123456789".to_vec();
+    session.set_file_thumbnail(&file.id, &thumb).unwrap();
+    let stored = session.read_file_thumbnail(&file.id).unwrap().unwrap();
+    assert_eq!(stored, thumb);
+
+    let thumb_blob_id = session
+        .list_files(&collection.id, false)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.id == file.id)
+        .unwrap()
+        .thumbnail_blob_id
+        .expect("thumbnail blob id recorded");
+    assert!(dir.join("blobs").join(&thumb_blob_id).exists());
+    for entry in fs::read_dir(dir.join("blobs").join(&thumb_blob_id)).unwrap() {
+        let bytes = fs::read(entry.unwrap().path()).unwrap();
+        assert!(!bytes.windows(thumb.len()).any(|w| w == thumb.as_slice()));
+    }
+
+    // Replacing a thumbnail removes the previous encrypted blob.
+    let replacement = b"replacement-thumbnail-marker".to_vec();
+    session.set_file_thumbnail(&file.id, &replacement).unwrap();
+    assert_eq!(
+        session.read_file_thumbnail(&file.id).unwrap().unwrap(),
+        replacement
+    );
+    assert!(!dir.join("blobs").join(&thumb_blob_id).exists());
+
+    // Empty and oversized thumbnails are rejected.
+    assert!(session.set_file_thumbnail(&file.id, b"").is_err());
+    assert!(session
+        .set_file_thumbnail(&file.id, &vec![7u8; 4 * 1024 * 1024 + 1])
+        .is_err());
+
+    let new_blob_id = session
+        .list_files(&collection.id, false)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.id == file.id)
+        .unwrap()
+        .thumbnail_blob_id
+        .unwrap();
+    session.purge_file(&file.id).unwrap();
+    assert!(!dir.join("blobs").join(&new_blob_id).exists());
+    assert!(!dir.join("blobs").join(&file.id).exists());
+}
+
+#[test]
 fn biometric_wrap_enroll_unlock_and_disable() {
     let (vault, _phrase, _dir) = create_vault("biometric");
     let mut session = vault.unlock("correct horse battery staple").unwrap();

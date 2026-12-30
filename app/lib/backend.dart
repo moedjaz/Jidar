@@ -5,7 +5,7 @@ import 'models.dart';
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
 abstract class VaultBackend
-    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend, VaultBiometricBackend {
+    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend, VaultBiometricBackend, VaultThumbnailBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -214,6 +214,12 @@ abstract class VaultLinkBackend {
   Future<Uint8List> linkThumbnail(int handle, String linkId);
   Future<String> getSetting(int handle, String key, String defaultValue);
   Future<void> setSetting(int handle, String key, String value);
+}
+
+/// Encrypted display thumbnails stored inside the vault blob store.
+abstract class VaultThumbnailBackend {
+  Future<Uint8List?> readFileThumbnail(int handle, String fileId);
+  Future<void> setFileThumbnail(int handle, String fileId, Uint8List data);
 }
 
 /// Platform unlock keys (Windows Hello). The passphrase always remains valid.

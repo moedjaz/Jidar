@@ -798,6 +798,22 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     return backend.readFile(_handle!, fileId);
   }
 
+  Future<Uint8List?> readFileThumbnail(String fileId) async {
+    final handle = _handle;
+    if (handle == null) return null;
+    try {
+      return await backend.readFileThumbnail(handle, fileId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveFileThumbnail(String fileId, Uint8List bytes) async {
+    final handle = _handle;
+    if (handle == null) return;
+    await backend.setFileThumbnail(handle, fileId, bytes);
+  }
+
   Future<void> renameFile(String fileId, String name) async {
     await backend.renameFile(_handle!, fileId, name);
     await _loadCurrent();
