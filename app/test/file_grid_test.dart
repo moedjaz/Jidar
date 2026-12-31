@@ -748,6 +748,11 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('unlock-button')));
     await tester.pumpAndSettle();
+    final allFilesNav = find.byKey(const Key('section-files'));
+    await tester.ensureVisible(allFilesNav);
+    await tester.pumpAndSettle();
+    await tester.tap(allFilesNav);
+    await tester.pumpAndSettle();
 
     // Default list view is unchanged: ListTiles with name and size/date only.
     expect(find.byKey(const Key('file-list')), findsOneWidget);

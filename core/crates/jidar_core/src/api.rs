@@ -342,6 +342,19 @@ pub fn delete_collection(handle: u64, id: String) -> Result<(), String> {
     with_session(handle, |s| s.delete_collection(&id))
 }
 
+/// Moves an item (file, note, document, secret or link) to another collection,
+/// re-wrapping file keys under the destination collection key.
+pub fn move_item(
+    handle: u64,
+    item_type: String,
+    item_id: String,
+    target_collection_id: String,
+) -> Result<(), String> {
+    with_session(handle, |s| {
+        s.move_item(&item_type, &item_id, &target_collection_id)
+    })
+}
+
 pub fn list_files(
     handle: u64,
     collection_id: String,
