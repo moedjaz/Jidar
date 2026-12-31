@@ -7,7 +7,7 @@
 Unicode true
 
 !define APP_NAME "Jidar"
-!define APP_VERSION "0.1.2"
+!define APP_VERSION "0.1.3"
 !define APP_PUBLISHER "Abdullah Ejaz"
 !define APP_EXE "jidar.exe"
 !define APP_ID "Jidar"
@@ -21,7 +21,7 @@ InstallDirRegKey HKCU "Software\${APP_NAME}" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-VIProductVersion "0.1.2.0"
+VIProductVersion "0.1.3.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"

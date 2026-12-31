@@ -4,6 +4,35 @@ All notable changes to Jidar are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] — 2026-12-31
+
+### Added
+
+- Warm ivory/earthy/gold design system with a redrawn unlock screen.
+- Grid view previews: encrypted image thumbnails, HEIC via the Windows Imaging
+  Component (WIC), PDF first pages, video poster with play badge, and
+  document-type cards, backed by an encrypted thumbnail cache.
+- Restructured sidebar with GENERAL, FILES, VAULT DATA, KEEP AN EYE ON, SMART
+  FOLDERS and CUSTOM COLLECTIONS sections; Default Storage is kept separate
+  from custom collections.
+- Direct import per section (Documents, Photos, Videos, Notes, Secrets, Links),
+  an All files route, move-to-collection with key re-wrapping, and custom
+  collection create/rename/recolour/reorder/delete.
+
+### Fixed
+
+- Button audit: stale filters hiding new items, dialogs closing on invalid
+  input, note edits dropped mid-save, failed settings toggles, auto-lock
+  persistence, concurrent unlock leaking a session, dialogs surviving lock,
+  Links/favourites/restore/purge actions, and backend parity.
+
+### Known limits
+
+- Video first-frame extraction is not implemented (poster with play badge).
+- HEIC thumbnails need the Windows HEIF extension.
+- DOCX/XLSX/PPTX show document-type cards, not content thumbnails.
+- Notes have no attachments.
+
 ## [0.1.2] — 2026-12-29
 
 ### Added

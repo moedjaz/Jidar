@@ -126,8 +126,8 @@ Jidar is in active development.
 
 - ✅ **Phases 1–4:** architecture, encrypted Rust core, Flutter shell and desktop/mobile wiring.
 - ✅ **Phase 5 hardening:** all MOED-7 security findings fixed.
-- 📦 **0.1.2 release:** Windows installer (`Jidar-Setup-0.1.2.exe`) and signed Android builds
-  (`Jidar-0.1.2-release.apk`, `Jidar-0.1.2-release.aab`). macOS and iOS are on hold.
+- 📦 **0.1.3 release:** Windows installer (`Jidar-Setup-0.1.3.exe`) and signed Android builds
+  (`Jidar-0.1.3-release.apk`, `Jidar-0.1.3-release.aab`). macOS and iOS are on hold.
 
 Build steps and toolchain: [docs/BUILD.md](docs/BUILD.md) · what the automated suites cover vs. what
 still needs a manual pass: [docs/qa.md](docs/qa.md) · changes: [CHANGELOG.md](CHANGELOG.md).
