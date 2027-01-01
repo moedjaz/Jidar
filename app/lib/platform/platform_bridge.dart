@@ -95,6 +95,46 @@ class PlatformBridge {
     }
   }
 
+  /// Extracts the first frame of a video file as PNG using Media Foundation.
+  /// Returns null when the format or codec is unavailable on this PC.
+  static Future<Uint8List?> extractVideoThumbnail(Uint8List bytes) async {
+    if (!supported) return null;
+    try {
+      final png = await _channel
+          .invokeMethod<Uint8List>('extractVideoThumbnail', {'bytes': bytes})
+          .timeout(const Duration(seconds: 20));
+      return png == null || png.isEmpty ? null : png;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Hands an http/https URL to the system browser through the shell.
+  static Future<bool> openExternalUrl(String url) async {
+    if (!supported) return false;
+    try {
+      return await _channel
+              .invokeMethod<bool>('openExternalUrl', {'url': url})
+              .timeout(const Duration(seconds: 10)) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens one of Jidar's decrypted playback temp files with the default app.
+  static Future<bool> openFile(String path) async {
+    if (!supported) return false;
+    try {
+      return await _channel
+              .invokeMethod<bool>('openFile', {'path': path})
+              .timeout(const Duration(seconds: 10)) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Excludes the window from screen capture (Windows 10 2004+).
   static Future<bool> setCaptureProtection(bool enabled) async {
     if (!supported) return false;

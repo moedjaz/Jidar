@@ -95,6 +95,14 @@ pub struct BridgeNoteTag {
 }
 
 #[derive(Clone, Debug)]
+pub struct BridgeVideoStream {
+    pub id: String,
+    pub url: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+}
+
+#[derive(Clone, Debug)]
 pub struct BridgeBackupInfo {
     pub destination: String,
     pub bytes: i64,
@@ -137,7 +145,7 @@ fn session(handle: u64) -> Result<Arc<Mutex<Session>>, String> {
         .ok_or_else(|| "vault is locked".to_string())
 }
 
-fn with_session<T>(
+pub(crate) fn with_session<T>(
     handle: u64,
     f: impl FnOnce(&mut Session) -> Result<T, JidarError>,
 ) -> Result<T, String> {
@@ -253,8 +261,9 @@ pub fn unlock_vault_with_recovery(path: String, phrase: String) -> Result<u64, S
     register(session)
 }
 
-/// Locks a session: zeroizes its keys and drops the handle.
+/// Locks a session: stops its streams, zeroizes its keys and drops the handle.
 pub fn lock_vault(handle: u64) -> Result<(), String> {
+    crate::media_stream::stop_for_handle(handle);
     let session = registry_lock().remove(&handle);
     if let Some(session) = session {
         let mut guard = session.lock().unwrap_or_else(|p| p.into_inner());
@@ -412,6 +421,30 @@ pub fn read_file_range(
 
 pub fn verify_file(handle: u64, file_id: String) -> Result<(), String> {
     with_session(handle, |s| s.verify_file(&file_id))
+}
+
+/// Starts a loopback-only decrypting stream for a video file and returns its
+/// one-session capability URL. The stream is closed by `stop_video_stream` or
+/// when the vault locks.
+pub fn start_video_stream(handle: u64, file_id: String) -> Result<BridgeVideoStream, String> {
+    let (name, mime_type, size_bytes) = with_session(handle, |s| s.file_stream_info(&file_id))?;
+    let stream_file_id = file_id.clone();
+    let reader: crate::media_stream::RangeReader = Arc::new(move |offset, len| {
+        with_session(handle, |s| s.read_file_range(&stream_file_id, offset, len))
+    });
+    let runtime = crate::media_stream::start(handle, &name, &mime_type, size_bytes, reader)?;
+    Ok(BridgeVideoStream {
+        id: runtime.id,
+        url: runtime.url,
+        mime_type: runtime.content_type,
+        size_bytes: size_bytes as i64,
+    })
+}
+
+/// Stops a loopback video stream and closes its listener.
+pub fn stop_video_stream(id: String) -> Result<(), String> {
+    crate::media_stream::stop(&id);
+    Ok(())
 }
 
 /// Stores an encrypted display thumbnail for a file in the vault blob store.

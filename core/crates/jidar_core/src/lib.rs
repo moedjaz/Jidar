@@ -20,6 +20,7 @@ pub mod fsutil;
 pub mod header;
 pub mod keys;
 pub mod links;
+pub mod media_stream;
 pub mod move_item;
 pub mod notes;
 pub mod recovery;

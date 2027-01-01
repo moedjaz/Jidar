@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../platform/android_bridge.dart';
 import '../platform/platform_bridge.dart';
+import '../platform/video_temp_files.dart';
 
 import '../appearance_store.dart';
 import '../backend.dart';
@@ -224,6 +225,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     // Capture protection is on from the moment the window exists, so the
     // recovery phrase shown during onboarding is never capturable.
     await PlatformBridge.setCaptureProtection(true);
+    unawaited(VideoTempFiles.cleanupStale());
     _hasVault = await backend.vaultExists(vaultPath);
     _initializing = false;
     _helloAvailable = Platform.isAndroid
@@ -441,6 +443,7 @@ _section = VaultSection.everything;
         await backend.lock(handle);
       } catch (_) {}
     }
+    await VideoTempFiles.cleanupAll();
   }
 
   void _clearSessionFields() {
@@ -1110,6 +1113,16 @@ _section = VaultSection.everything;
 
   Future<Uint8List> readFile(String fileId) async {
     return backend.readFile(_requiredHandle(), fileId);
+  }
+
+  Future<VaultVideoStream> startVideoStream(String fileId) async {
+    return backend.startVideoStream(_requiredHandle(), fileId);
+  }
+
+  Future<void> stopVideoStream(String streamId) async {
+    try {
+      await backend.stopVideoStream(streamId);
+    } catch (_) {}
   }
 
   Future<Uint8List?> readFileThumbnail(String fileId) async {

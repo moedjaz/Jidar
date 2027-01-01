@@ -27,7 +27,9 @@ void main() {
     expect(previewKindFor('pitch.pptx', 'application/octet-stream'), PreviewKind.pptx);
     expect(previewKindFor('photo.png', 'image/png'), PreviewKind.image);
     expect(previewKindFor('scan.pdf', 'application/pdf'), PreviewKind.pdf);
-    expect(previewKindFor('clip.mp4', 'video/mp4'), PreviewKind.none);
+    expect(previewKindFor('clip.mp4', 'video/mp4'), PreviewKind.video);
+    expect(previewKindFor('movie.mkv', 'application/octet-stream'), PreviewKind.video);
+    expect(previewKindFor('stream.bin', 'video/webm'), PreviewKind.video);
     expect(previewKindFor('photo.heic', 'image/heic'), PreviewKind.heic);
   });
 
