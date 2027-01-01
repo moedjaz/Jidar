@@ -1089,6 +1089,23 @@ _section = VaultSection.everything;
     notifyListeners();
   }
 
+  Future<VaultFile?> importDocumentImage(
+    String documentId,
+    String name,
+    String mimeType,
+    Uint8List data,
+  ) async {
+    final handle = _handle;
+    if (handle == null) return null;
+    final file = await _tracked(
+      'Encrypting and saving $name…',
+      () => backend.importDocumentImage(handle, documentId, name, mimeType, data),
+    );
+    await _loadCurrent();
+    notifyListeners();
+    return file;
+  }
+
   Future<Uint8List> readFile(String fileId) async {
     return backend.readFile(_requiredHandle(), fileId);
   }

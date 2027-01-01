@@ -229,8 +229,8 @@ void main() {
     await tapSidebar(tester, 'section-photos');
     expect(find.text('beach.jpg'), findsOneWidget);
 
-    // Deleting a photo affects only that file; notes and IDs remain, and the
-    // shared document reference does not duplicate or vanish.
+    // A document owns its attached images: they leave Files while attached,
+    // and deleting one affects only that image.
     await openCustom(tester, 'Finance');
     await controller.createNote();
     await controller.updateNote(controller.notes.single.id, 'Finance note', 'custom body');
@@ -259,11 +259,12 @@ void main() {
     await controller.attachDocumentFile(doc.id, photo.id);
     await tester.pumpAndSettle();
     expect(controller.documents.single.fileIds, [photo.id]);
-    await tester.tap(find.byKey(const Key('file-menu-scan.jpg')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete'));
-    await tester.pumpAndSettle();
+    expect(controller.documents.single.attachments.single.id, photo.id);
+    expect(controller.files.any((f) => f.id == photo.id), isFalse);
     expect(find.text('scan.jpg'), findsNothing);
+    await controller.deleteFile(photo.id);
+    await tester.pumpAndSettle();
+    expect(controller.documents.single.attachments, isEmpty);
     expect(controller.files.any((f) => f.id == photo.id), isFalse);
     expect(controller.documents.single.title, 'Student card');
 

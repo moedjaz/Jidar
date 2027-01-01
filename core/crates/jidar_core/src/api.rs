@@ -842,6 +842,7 @@ pub struct BridgeDocument {
     pub notes: String,
     pub custom_fields: Vec<BridgeDocumentField>,
     pub file_ids: Vec<String>,
+    pub attachments: Vec<BridgeFile>,
     pub deleted_at: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -876,6 +877,11 @@ fn to_bridge_document(d: crate::documents::Document) -> BridgeDocument {
             })
             .collect(),
         file_ids: d.file_ids,
+        attachments: d
+            .attachments
+            .into_iter()
+            .map(|f| to_bridge_file(f, None))
+            .collect(),
         deleted_at: d.deleted_at.unwrap_or(0),
         created_at: d.created_at,
         updated_at: d.updated_at,
@@ -890,6 +896,24 @@ fn fields_to_core(fields: Vec<BridgeDocumentField>) -> Vec<crate::documents::Doc
             value: f.value,
         })
         .collect()
+}
+
+pub fn import_document_image(
+    handle: u64,
+    document_id: String,
+    name: String,
+    mime_type: String,
+    data: Vec<u8>,
+) -> Result<BridgeFile, String> {
+    with_session(handle, |s| {
+        let mime = if mime_type.is_empty() {
+            None
+        } else {
+            Some(mime_type.as_str())
+        };
+        s.import_document_image(&document_id, &name, mime, &data)
+    })
+    .map(|f| to_bridge_file(f, None))
 }
 
 pub fn list_documents(

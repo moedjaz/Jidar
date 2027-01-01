@@ -546,6 +546,7 @@ class RustVaultBackend implements VaultBackend {
             .map((f) => DocumentField(label: f.label, value: f.value))
             .toList(),
         fileIds: d.fileIds,
+        attachments: d.attachments.map(_file).toList(),
         deletedAt: d.deletedAt,
         createdAt: d.createdAt,
         updatedAt: d.updatedAt,
@@ -640,6 +641,22 @@ class RustVaultBackend implements VaultBackend {
   @override
   Future<void> detachDocumentFile(int handle, String documentId, String fileId) =>
       rust.detachDocumentFile(handle: _h(handle), documentId: documentId, fileId: fileId);
+
+  @override
+  Future<VaultFile> importDocumentImage(
+    int handle,
+    String documentId,
+    String name,
+    String mimeType,
+    Uint8List data,
+  ) async =>
+      _file(await rust.importDocumentImage(
+        handle: _h(handle),
+        documentId: documentId,
+        name: name,
+        mimeType: mimeType,
+        data: data,
+      ));
 
   @override
   Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays) async =>

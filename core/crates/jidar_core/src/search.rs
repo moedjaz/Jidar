@@ -63,6 +63,7 @@ impl Session {
             .prepare(
                 "SELECT t.id, t.name FROM fts_files f JOIN files t ON t.id = f.item_id
                  WHERE fts_files MATCH ?1 AND f.collection_id = ?2 AND t.deleted_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM document_files df WHERE df.file_id = t.id)
                  ORDER BY t.updated_at DESC LIMIT 50",
             )
             .map_err(|e| JidarError::Storage(e.to_string()))?;
@@ -278,11 +279,16 @@ impl Session {
     ) -> Result<Vec<GlobalSearchHit>> {
         let meta_key = self.master()?.meta_key();
         let conn = self.conn()?;
+        let owned_clause = if table == "files" {
+            " AND NOT EXISTS (SELECT 1 FROM document_files df WHERE df.file_id = t.id)"
+        } else {
+            ""
+        };
         let (sql, params_vec): (String, Vec<Box<dyn rusqlite::ToSql>>) = if match_expr.is_empty() {
             (
                 format!(
                     "SELECT t.id, t.collection_id, t.{title_col}, t.created_at, t.updated_at FROM {table} t
-                     WHERE t.deleted_at IS NULL ORDER BY t.{order_col} DESC LIMIT ?1"
+                     WHERE t.deleted_at IS NULL{owned_clause} ORDER BY t.{order_col} DESC LIMIT ?1"
                 ),
                 vec![Box::new(limit)],
             )
@@ -291,7 +297,7 @@ impl Session {
                 format!(
                     "SELECT t.id, t.collection_id, t.{title_col}, t.created_at, t.updated_at FROM {fts} f
                      JOIN {table} t ON t.id = f.item_id
-                     WHERE {fts} MATCH ?1 AND t.deleted_at IS NULL ORDER BY t.{order_col} DESC LIMIT ?2"
+                     WHERE {fts} MATCH ?1 AND t.deleted_at IS NULL{owned_clause} ORDER BY t.{order_col} DESC LIMIT ?2"
                 ),
                 vec![Box::new(match_expr.to_string()), Box::new(limit)],
             )

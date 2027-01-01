@@ -34,6 +34,7 @@ impl Session {
                     &file_key_aad(self.vault_id(), target_collection_id, item_id),
                     &file_key[..],
                 )?;
+                let attached_docs = self.linked_document_ids(item_id)?;
                 let conn = self.conn()?;
                 let tx = conn
                     .unchecked_transaction()
@@ -70,6 +71,17 @@ impl Session {
                 .map_err(|e| JidarError::Storage(e.to_string()))?;
                 tx.commit()
                     .map_err(|e| JidarError::Storage(format!("cannot move file: {e}")))?;
+                for document_id in attached_docs {
+                    if let Ok(doc_collection) = self.conn()?.query_row(
+                        "SELECT collection_id FROM documents WHERE id = ?1",
+                        params![document_id],
+                        |r| r.get::<_, String>(0),
+                    ) {
+                        if doc_collection == source_collection {
+                            let _ = self.reindex_document_by_id(&document_id);
+                        }
+                    }
+                }
             }
             "note" => {
                 self.move_row("notes", "note", item_id, target_collection_id, now)?;
@@ -78,6 +90,31 @@ impl Session {
                 self.move_row("secrets", "secret", item_id, target_collection_id, now)?;
             }
             "document" => {
+                let file_ids: Vec<String> = {
+                    let conn = self.conn()?;
+                    let mut stmt = conn
+                        .prepare("SELECT file_id FROM document_files WHERE document_id = ?1 ORDER BY rowid")
+                        .map_err(|e| JidarError::Storage(e.to_string()))?;
+                    let rows = stmt
+                        .query_map(params![item_id], |r| r.get::<_, String>(0))
+                        .map_err(|e| JidarError::Storage(e.to_string()))?;
+                    let mut out = Vec::new();
+                    for row in rows {
+                        out.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+                    }
+                    out
+                };
+                let target_key = self.unlock_collection_key(target_collection_id)?;
+                let mut rewrapped = Vec::with_capacity(file_ids.len());
+                for file_id in &file_ids {
+                    let file_key = self.unlock_file_key(&source_collection, file_id)?;
+                    let wrapped = aead_encrypt(
+                        &target_key,
+                        &file_key_aad(self.vault_id(), target_collection_id, file_id),
+                        &file_key[..],
+                    )?;
+                    rewrapped.push((file_id.clone(), wrapped));
+                }
                 let conn = self.conn()?;
                 let tx = conn
                     .unchecked_transaction()
@@ -87,9 +124,41 @@ impl Session {
                     params![item_id, target_collection_id, now],
                 )
                 .map_err(|e| JidarError::Storage(e.to_string()))?;
+                for (file_id, wrapped) in &rewrapped {
+                    tx.execute(
+                        "UPDATE file_keys SET collection_id = ?2, wrapped_key = ?3 WHERE file_id = ?1",
+                        params![file_id, target_collection_id, wrapped],
+                    )
+                    .map_err(|e| JidarError::Storage(format!("cannot rewrap file key: {e}")))?;
+                    tx.execute(
+                        "UPDATE files SET collection_id = ?2, folder_id = NULL, updated_at = ?3 WHERE id = ?1",
+                        params![file_id, target_collection_id, now],
+                    )
+                    .map_err(|e| JidarError::Storage(e.to_string()))?;
+                    tx.execute(
+                        "DELETE FROM document_files WHERE file_id = ?1 AND document_id <> ?2",
+                        params![file_id, item_id],
+                    )
+                    .map_err(|e| JidarError::Storage(e.to_string()))?;
+                    tx.execute(
+                        "UPDATE favourites SET collection_id = ?2 WHERE item_type = 'file' AND item_id = ?1",
+                        params![file_id, target_collection_id],
+                    )
+                    .map_err(|e| JidarError::Storage(e.to_string()))?;
+                    tx.execute(
+                        "DELETE FROM item_tags WHERE item_type = 'file' AND item_id = ?1",
+                        params![file_id],
+                    )
+                    .map_err(|e| JidarError::Storage(e.to_string()))?;
+                    tx.execute(
+                        "UPDATE fts_files SET collection_id = ?2 WHERE item_id = ?1",
+                        params![file_id, target_collection_id],
+                    )
+                    .map_err(|e| JidarError::Storage(e.to_string()))?;
+                }
                 tx.execute(
-                    "DELETE FROM document_files WHERE document_id = ?1",
-                    params![item_id],
+                    "UPDATE document_files SET collection_id = ?2 WHERE document_id = ?1",
+                    params![item_id, target_collection_id],
                 )
                 .map_err(|e| JidarError::Storage(e.to_string()))?;
                 self.finish_move(
