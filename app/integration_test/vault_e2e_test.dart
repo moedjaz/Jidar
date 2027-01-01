@@ -164,6 +164,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('folder-menu-Receipts')));
     await pumpUntil(tester, find.text('Rename'));
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.text('Rename'));
     await pumpUntil(tester, find.byKey(const Key('prompt-text-field')));
     await tester.enterText(find.byKey(const Key('prompt-text-field')), 'Bills');
@@ -173,6 +174,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('folder-menu-Bills')));
     await pumpUntil(tester, find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.text('Delete'));
     await pumpUntilGone(tester, find.byKey(const Key('folder-menu-Bills')));
 
