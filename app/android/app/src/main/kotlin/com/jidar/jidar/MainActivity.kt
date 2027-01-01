@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -19,9 +20,11 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Base64
@@ -150,6 +153,15 @@ class MainActivity : FlutterFragmentActivity() {
                     lastSharedText = null
                     result.success(text)
                 }
+                "openFile" -> result.success(
+                    openFile(
+                        call.argument<String>("path") ?: "",
+                        call.argument<String>("mimeType") ?: "",
+                    ),
+                )
+                "openExternalUrl" -> result.success(
+                    openExternalUrl(call.argument<String>("url") ?: ""),
+                )
                 else -> result.notImplemented()
             }
         }
@@ -337,6 +349,43 @@ class MainActivity : FlutterFragmentActivity() {
             result.success(null)
         } catch (_: Exception) {
             result.success(null)
+        }
+    }
+
+    /// Hands an http/https link to the system browser.
+    private fun openExternalUrl(url: String): Boolean {
+        return try {
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return false
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /// Opens a decrypted playback temp file with the user's default video app.
+    /// Only files inside this app's cache directory are shared.
+    private fun openFile(path: String, mimeType: String): Boolean {
+        return try {
+            val canonicalCache = cacheDir.canonicalFile
+            val canonical = File(path).canonicalFile
+            if (!canonical.path.startsWith(canonicalCache.path + File.separator) || !canonical.exists()) {
+                return false
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", canonical)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType.ifBlank { "application/octet-stream" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

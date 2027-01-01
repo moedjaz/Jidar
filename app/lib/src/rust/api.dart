@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `register`, `registry_lock`, `registry`, `session`, `throttled`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -40,7 +40,7 @@ Future<BigInt> unlockVaultWithRecovery({
   phrase: phrase,
 );
 
-/// Locks a session: zeroizes its keys and drops the handle.
+/// Locks a session: stops its streams, zeroizes its keys and drops the handle.
 Future<void> lockVault({required BigInt handle}) =>
     RustLib.instance.api.crateApiLockVault(handle: handle);
 
@@ -183,6 +183,21 @@ Future<Uint8List> readFileRange({
 
 Future<void> verifyFile({required BigInt handle, required String fileId}) =>
     RustLib.instance.api.crateApiVerifyFile(handle: handle, fileId: fileId);
+
+/// Starts a loopback-only decrypting stream for a video file and returns its
+/// one-session capability URL. The stream is closed by `stop_video_stream` or
+/// when the vault locks.
+Future<BridgeVideoStream> startVideoStream({
+  required BigInt handle,
+  required String fileId,
+}) => RustLib.instance.api.crateApiStartVideoStream(
+  handle: handle,
+  fileId: fileId,
+);
+
+/// Stops a loopback video stream and closes its listener.
+Future<void> stopVideoStream({required String id}) =>
+    RustLib.instance.api.crateApiStopVideoStream(id: id);
 
 /// Stores an encrypted display thumbnail for a file in the vault blob store.
 Future<void> setFileThumbnail({
@@ -1625,4 +1640,32 @@ class BridgeTag {
           collectionId == other.collectionId &&
           name == other.name &&
           colour == other.colour;
+}
+
+class BridgeVideoStream {
+  final String id;
+  final String url;
+  final String mimeType;
+  final PlatformInt64 sizeBytes;
+
+  const BridgeVideoStream({
+    required this.id,
+    required this.url,
+    required this.mimeType,
+    required this.sizeBytes,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ url.hashCode ^ mimeType.hashCode ^ sizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeVideoStream &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          url == other.url &&
+          mimeType == other.mimeType &&
+          sizeBytes == other.sizeBytes;
 }

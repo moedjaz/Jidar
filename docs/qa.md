@@ -60,6 +60,13 @@ cd app && flutter analyze && flutter test
   validation, secret/document search clearing and custom field removal, settings rollback
   and auto-lock persistence, concurrent unlock, native lock dismissing dialogs, smart
   folder errors and collection-load races.
+- `test/video_preview_test.dart` covers the video preview dialog: starting a loopback
+  decrypting stream, loading/playing/paused/ended states, play/pause/replay, seeking,
+  stopping the stream and engine on close, the honest error state with “Open with default
+  player”, temp-copy deletion on close and when no player accepts the file, stream-start
+  failures, Link Vault YouTube links opening through `url_launcher` or the Windows shell
+  fallback without a generic error, and Media Foundation first-frame thumbnail generation
+  with poster fallback.
 
 ### Windows end-to-end (`app/`)
 
@@ -71,11 +78,15 @@ flutter test integration_test/vault_e2e_test.dart -d windows
 The integration tests run the real Rust core through the Flutter-Rust bridge on Windows:
 onboarding, unlock, collections, file import/export round-trip, note tags, links, link
 fetch opt-out, Windows Hello availability, capture protection, Markdown preview, smart
-folders, recent items, encrypted backup, verification and restore. A second test drives
-the offline Link Vault UI against real Rust: add video/playlist/channel/web links, filter
-chips and clearing on add, edit/tag/favourite, favourites removal, refresh-off toast,
-grid delete, restore, purge, and backend checks for tags, favourites, search, missing
-thumbnails, privacy setting and delete/purge persistence.
+folders, recent items, encrypted backup, verification and restore. They also verify the
+loopback video stream over real HTTP (full and range reads, wrong-token rejection, stop),
+Media Foundation first-frame thumbnail extraction, and in-app playback of a tiny MP4
+whose native clock advances from a decrypting stream plus a corrupted-video error state
+with the default-player fallback. A second test drives the offline Link Vault UI against
+real Rust: add video/playlist/channel/web links, filter chips and clearing on add,
+edit/tag/favourite, favourites removal, refresh-off toast, grid delete, restore, purge,
+and backend checks for tags, favourites, search, missing thumbnails, privacy setting and
+delete/purge persistence.
 
 ### Android build
 
@@ -104,6 +115,9 @@ device before release.
 | Capture protection | Screenshots of the app window are blocked | not automated — needs manual pass |
 | Keyboard shortcuts | Ctrl+K opens quick open, Ctrl+L locks the vault, Enter/Esc in quick open | covered by widget-level keys only |
 | Dark mode | Every screen and the empty states stay readable, chips use a contrasting foreground | visual check |
+| Video playback | A saved MP4/MOV plays in the preview dialog with working play/pause, seek and audio; the native surface sits inside the dialog and disappears on close | automated state machine only — visual check needed |
+| Video fallback | “Open with default player” decrypts to an app-private temp copy, opens the default player, and leaves no plaintext temp file after closing the dialog or locking | not automated — needs manual pass |
+| Link Vault browser open | Clicking a saved YouTube video link opens the system browser (no error toast or in-app playback attempt) | system browser launch is manual; shell fallback covered by widget tests |
 
 ### Android
 
@@ -120,6 +134,8 @@ step-by-step on-device checklist live in [android-qa.md](android-qa.md).
 | Notifications | Titles are hidden unless the user opts in; notification visibility is secret | not verified — pending |
 | Backup rules | `allowBackup=false`, data extraction and backup rules exclude the vault | not verified — pending |
 | Release signing | Release build signs with the keystore from `android/key.properties` | not verified — pending |
+| Video playback | A saved MP4/MKV plays in the preview dialog via ExoPlayer from the loopback decrypting stream (cleartext only for 127.0.0.1); seek and close work | not verified — pending device pass |
+| Video fallback | “Open with default player” opens a default video app through FileProvider and removes the cache temp copy on close/lock | not verified — pending device pass |
 
 ## Ground rules
 

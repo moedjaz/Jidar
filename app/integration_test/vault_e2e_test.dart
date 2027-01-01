@@ -11,6 +11,7 @@ import 'package:jidar/main.dart';
 import 'package:jidar/platform/platform_bridge.dart';
 import 'package:jidar/rust_backend.dart';
 import 'package:material_ui/material_ui.dart';
+import 'sample_video_fixture.dart';
 
 Future<void> pumpUntil(
   WidgetTester tester,
@@ -43,6 +44,43 @@ Future<void> revealCollection(WidgetTester tester, String name) async {
   await pumpUntil(tester, target);
   await tester.ensureVisible(target);
   await tester.pump();
+}
+
+Future<(String, List<int>)> _rawHttp(
+  int port,
+  String method,
+  String path, {
+  String? range,
+}) async {
+  final client = HttpClient();
+  try {
+    final request = await client.openUrl(method, Uri.parse('http://127.0.0.1:$port$path'));
+    if (range != null) request.headers.set('Range', range);
+    final response = await request.close();
+    final body = <int>[];
+    await for (final chunk in response) {
+      body.addAll(chunk);
+    }
+    final headers = StringBuffer('HTTP/1.1 ${response.statusCode} ${response.reasonPhrase}\r\n');
+    response.headers.forEach((name, values) {
+      for (final value in values) {
+        headers.write('$name: $value\r\n');
+      }
+    });
+    return (headers.toString(), body);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+(int, String) _loopbackEndpoint(String url) {
+  const prefix = 'http://127.0.0.1:';
+  if (!url.startsWith(prefix)) {
+    throw StateError('Expected loopback URL, got $url');
+  }
+  final rest = url.substring(prefix.length);
+  final slash = rest.indexOf('/');
+  return (int.parse(rest.substring(0, slash)), rest.substring(slash));
 }
 
 Uint8List _minimalPdf() {
@@ -236,6 +274,41 @@ void main() {
     final pdfThumb = await renderPdfFirstPageThumbnail(_minimalPdf(), 'sample.pdf');
     expect(pdfThumb, isNotNull);
     expect(pdfThumb!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+
+    // Video files stream decrypted ranges over a loopback-only HTTP URL.
+    final workCollection = collections.firstWhere((c) => c.name == 'Work');
+    final videoBytes = Uint8List.fromList(base64Decode(sampleVideoBase64));
+    final video = await backend.importFile(
+      handle,
+      workCollection.id,
+      'clip.mp4',
+      'video/mp4',
+      videoBytes,
+    );
+    final videoStream = await backend.startVideoStream(handle, video.id);
+    expect(videoStream.url, startsWith('http://127.0.0.1:'));
+    expect(videoStream.url, isNot(contains('0.0.0.0')));
+    final (streamPort, streamPath) = _loopbackEndpoint(videoStream.url);
+    await tester.runAsync(() async {
+      final (fullHeaders, fullBody) = await _rawHttp(streamPort, 'GET', streamPath);
+      expect(fullHeaders.split('\r\n').first, 'HTTP/1.1 200 OK');
+      expect(fullBody, videoBytes);
+      final (rangeHeaders, rangeBody) =
+          await _rawHttp(streamPort, 'GET', streamPath, range: 'bytes=100-499');
+      expect(rangeHeaders, contains('206 Partial Content'));
+      expect(rangeBody, videoBytes.sublist(100, 500));
+      final (wrongHeaders, _) = await _rawHttp(streamPort, 'GET', '/wrong/stream.mp4');
+      expect(wrongHeaders, contains('404'));
+      await backend.stopVideoStream(videoStream.id);
+
+      // Real first-frame thumbnail extraction through Media Foundation.
+      final extractedFrame = await PlatformBridge.extractVideoThumbnail(videoBytes);
+      expect(extractedFrame, isNotNull);
+      expect(extractedFrame!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+      final videoThumb = await generateFileThumbnail(video, videoBytes);
+      expect(videoThumb, isNotNull);
+      expect(videoThumb!.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+    });
 
     final note = await backend.createNote(handle, collection.id, 'First note', 'secret body');
     final tag = await backend.createTag(handle, collection.id, 'urgent', '#C2453D');
@@ -648,5 +721,71 @@ void main() {
     expect(restored.single.attachments.map((a) => a.id).toList(), [backId]);
     expect(await check.readFile(checkHandle, backId), probe);
     await check.lock(checkHandle);
+  });
+
+  testWidgets('saved video plays in-app from a decrypting stream and explains failures',
+      (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('jidar-video-e2e-');
+    final vaultPath = '${tmp.path}${Platform.pathSeparator}vault';
+    const passphrase = 'jidar-video-e2e-passphrase';
+
+    final setup = RustVaultBackend();
+    await setup.createVault(vaultPath, passphrase);
+    final handle = await setup.unlock(vaultPath, passphrase);
+    final collections = await seedPrebuiltCollections(setup, handle);
+    final personal = collections.firstWhere((c) => c.name == 'Personal');
+    final videoBytes = Uint8List.fromList(base64Decode(sampleVideoBase64));
+    await setup.importFile(handle, personal.id, 'clip.mp4', 'video/mp4', videoBytes);
+    await setup.importFile(
+      handle,
+      personal.id,
+      'broken.mkv',
+      'video/x-matroska',
+      Uint8List.fromList(List<int>.filled(2048, 7)),
+    );
+    await setup.setSetting(handle, 'clipboard_clear_seconds', '0');
+    await setup.lock(handle);
+
+    await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
+
+    final videosNav = find.byKey(const Key('section-videos'));
+    await tester.ensureVisible(videosNav);
+    await tester.pump();
+    await tester.tap(videosNav);
+    await pumpUntil(tester, find.text('clip.mp4'));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.tap(find.text('clip.mp4'));
+    await pumpUntil(tester, find.byKey(const Key('video-play-pause')), timeout: const Duration(seconds: 60));
+    expect(find.byKey(const Key('video-preview-error')), findsNothing);
+    expect(find.textContaining('No preview available'), findsNothing);
+
+    // The native Media Foundation clock advances while the stream plays.
+    var advanced = false;
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (DateTime.now().isBefore(deadline)) {
+      await tester.pump(const Duration(milliseconds: 100));
+      final position = tester.widget<Text>(find.byKey(const Key('video-position'))).data;
+      if (position != null && position != '0:00') {
+        advanced = true;
+        break;
+      }
+    }
+    expect(advanced, isTrue, reason: 'native playback should advance the position');
+
+    await tester.tap(find.byTooltip('Close preview'));
+    await pumpUntilGone(tester, find.byKey(const Key('video-preview-pane')));
+
+    // A corrupted video shows an accurate error with the default-player fallback.
+    await tester.tap(find.text('broken.mkv'));
+    await pumpUntil(tester, find.byKey(const Key('video-preview-error')), timeout: const Duration(seconds: 60));
+    expect(find.byKey(const Key('video-open-default-player')), findsOneWidget);
+    expect(find.textContaining('No preview available'), findsNothing);
+    await tester.tap(find.byTooltip('Close preview'));
+    await pumpUntilGone(tester, find.byKey(const Key('video-preview-pane')));
   });
 }

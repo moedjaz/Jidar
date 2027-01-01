@@ -175,7 +175,6 @@ void main() {
         );
         addTearDown(service.dispose);
         for (final file in [
-          _file(id: 'v', name: 'clip.mp4', mime: 'video/mp4'),
           _file(
             id: 'd',
             name: 'contract.docx',
@@ -489,7 +488,7 @@ void main() {
     );
 
     testWidgets(
-      'video card shows a poster with a play overlay and never decrypts the source',
+      'video card shows the extracted first frame with a play overlay',
       (tester) async {
         var sourceReads = 0;
         var generated = 0;
@@ -513,6 +512,43 @@ void main() {
             thumbnails: service,
           ),
         );
+        expect(find.byKey(const Key('file-thumbnail-vid')), findsOneWidget);
+        expect(find.byKey(const Key('video-play-vid')), findsOneWidget);
+        expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+        expect(find.byKey(const Key('file-type-thumbnail-vid')), findsNothing);
+        expect(find.text('clip.mp4'), findsOneWidget);
+        expect(find.text('MP4 video'), findsOneWidget);
+        expect(find.text('2.0 MB'), findsOneWidget);
+        expect(sourceReads, 1);
+        expect(generated, 1);
+      },
+    );
+
+    testWidgets(
+      'video card falls back to the poster when no frame can be decoded',
+      (tester) async {
+        var sourceReads = 0;
+        var generated = 0;
+        final service = _service(
+          onSource: (_) => sourceReads++,
+          generator: (file, source) async {
+            generated++;
+            return null;
+          },
+        );
+        addTearDown(service.dispose);
+        await _pumpCard(
+          tester,
+          FileGridCard(
+            file: _file(
+              id: 'vid',
+              name: 'clip.mp4',
+              mime: 'video/mp4',
+              size: 2 * 1024 * 1024,
+            ),
+            thumbnails: service,
+          ),
+        );
         expect(
           find.byKey(const Key('file-type-thumbnail-vid')),
           findsOneWidget,
@@ -520,11 +556,8 @@ void main() {
         expect(find.byKey(const Key('video-play-vid')), findsOneWidget);
         expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
         expect(find.byKey(const Key('file-thumbnail-vid')), findsNothing);
-        expect(find.text('clip.mp4'), findsOneWidget);
-        expect(find.text('MP4 video'), findsOneWidget);
-        expect(find.text('2.0 MB'), findsOneWidget);
-        expect(sourceReads, 0);
-        expect(generated, 0);
+        expect(sourceReads, 1);
+        expect(generated, 1);
       },
     );
 

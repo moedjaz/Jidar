@@ -2,6 +2,22 @@ import 'dart:typed_data';
 
 import 'models.dart';
 
+/// A loopback-only decrypting stream for a video file. The URL carries a
+/// random per-session capability token and stops when the vault locks.
+class VaultVideoStream {
+  const VaultVideoStream({
+    required this.id,
+    required this.url,
+    required this.mimeType,
+    required this.sizeBytes,
+  });
+
+  final String id;
+  final String url;
+  final String mimeType;
+  final int sizeBytes;
+}
+
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
 abstract class VaultBackend
@@ -49,6 +65,8 @@ abstract class VaultBackend
   );
   Future<Uint8List> readFile(int handle, String fileId);
   Future<Uint8List> readFileRange(int handle, String fileId, int offset, int len);
+  Future<VaultVideoStream> startVideoStream(int handle, String fileId);
+  Future<void> stopVideoStream(String streamId);
   Future<void> renameFile(int handle, String fileId, String name);
   Future<void> moveFile(int handle, String fileId, String folderId);
   Future<void> exportFile(int handle, String fileId, String destination);

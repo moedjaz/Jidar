@@ -202,6 +202,31 @@ impl Session {
         self.blob_store().read_range(&file_key, &meta, offset, len)
     }
 
+    /// Returns the decrypted name, MIME type and plaintext length for an active file.
+    pub fn file_stream_info(&self, file_id: &str) -> Result<(String, String, u64)> {
+        let meta_key = self.master()?.meta_key();
+        let row = self
+            .conn()?
+            .query_row(
+                "SELECT name, mime_type, size_bytes FROM files WHERE id = ?1 AND deleted_at IS NULL",
+                params![file_id],
+                |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, Option<Vec<u8>>>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .map_err(|_| JidarError::NotFound(format!("file {file_id}")))?;
+        let (name_blob, mime_blob, size_bytes) = row;
+        let name = open_text(&meta_key, &self.file_aad("name", file_id), &name_blob)?;
+        let mime = open_opt_text(&meta_key, &self.file_aad("mime_type", file_id), mime_blob)?
+            .unwrap_or_default();
+        let size = u64::try_from(size_bytes).map_err(|_| JidarError::Integrity)?;
+        Ok((name, mime, size))
+    }
+
     /// Verifies every chunk and the keyed digest of a file.
     pub fn verify_file(&self, file_id: &str) -> Result<()> {
         let (collection_id, meta) = self.file_location(file_id)?;

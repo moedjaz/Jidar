@@ -88,6 +88,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeTag dco_decode_bridge_tag(dynamic raw);
 
   @protected
+  BridgeVideoStream dco_decode_bridge_video_stream(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
@@ -239,6 +242,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeTag sse_decode_bridge_tag(SseDeserializer deserializer);
+
+  @protected
+  BridgeVideoStream sse_decode_bridge_video_stream(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
@@ -445,6 +453,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bridge_tag(BridgeTag self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bridge_video_stream(
+    BridgeVideoStream self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);

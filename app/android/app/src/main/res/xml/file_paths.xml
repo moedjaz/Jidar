@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only decrypted playback temp files under cache/playback may be shared. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="playback" path="playback/" />
+</paths>

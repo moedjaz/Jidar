@@ -24,7 +24,8 @@ bool thumbnailEligible(VaultFile file) {
   final kind = previewKindFor(file.name, file.mimeType);
   return kind == PreviewKind.image ||
       kind == PreviewKind.heic ||
-      kind == PreviewKind.pdf;
+      kind == PreviewKind.pdf ||
+      (kind == PreviewKind.video && PlatformBridge.supported);
 }
 
 /// Cancels an in-flight or queued thumbnail request when a card scrolls away.
@@ -264,6 +265,13 @@ Future<Uint8List?> generateFileThumbnail(
         return await downscaleImageToPngThumbnail(source);
       case PreviewKind.pdf:
         return await renderPdfFirstPageThumbnail(source, file.name);
+      case PreviewKind.video:
+        if (!PlatformBridge.supported) return null;
+        final frame = await PlatformBridge.extractVideoThumbnail(source);
+        if (frame != null && frame.isNotEmpty) {
+          return await downscaleImageToPngThumbnail(frame);
+        }
+        return null;
       default:
         return null;
     }
