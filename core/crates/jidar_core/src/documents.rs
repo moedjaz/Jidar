@@ -6,6 +6,7 @@ use crate::crypto::aead_decrypt;
 use crate::crypto::aead_encrypt;
 use crate::db::{meta_aad, open_opt_text, open_text, seal_text};
 use crate::error::{JidarError, Result};
+use crate::files::FileRecord;
 use crate::header::now_unix;
 use crate::vault::Session;
 
@@ -39,6 +40,7 @@ pub struct Document {
     pub notes: String,
     pub custom_fields: Vec<DocumentField>,
     pub file_ids: Vec<String>,
+    pub attachments: Vec<FileRecord>,
     pub deleted_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -98,12 +100,59 @@ impl Session {
             .iter()
             .map(|c| format!("{} {}", c.label, c.value))
             .collect();
-        let content = format!("{}\n{}\n{}\n{}", f.title, f.number, f.notes, extra.join(" "));
+        let attachments = self.document_attachment_names(document_id)?;
+        let content = format!(
+            "{}\n{}\n{}\n{}\n{}",
+            f.title,
+            f.number,
+            f.notes,
+            extra.join(" "),
+            attachments.join(" ")
+        );
         let _ = conn.execute(
             "INSERT INTO fts_documents (item_id, collection_id, content) VALUES (?1, ?2, ?3)",
             params![document_id, collection_id, content],
         );
         Ok(())
+    }
+
+    pub(crate) fn reindex_document_by_id(&self, document_id: &str) -> Result<()> {
+        let meta_key = self.master()?.meta_key();
+        let row = self
+            .conn()?
+            .query_row(
+                "SELECT collection_id, title, number, body, custom_fields FROM documents WHERE id = ?1",
+                params![document_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, Option<Vec<u8>>>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                        r.get::<_, Option<Vec<u8>>>(4)?,
+                    ))
+                },
+            )
+            .map_err(|_| JidarError::NotFound(format!("document {document_id}")))?;
+        let (collection_id, title_blob, number_blob, notes_blob, custom_blob) = row;
+        let title = open_text(&meta_key, &self.doc_aad("title", document_id), &title_blob)?;
+        let number = open_opt_text(&meta_key, &self.doc_aad("number", document_id), number_blob)?
+            .unwrap_or_default();
+        let notes = open_text(&meta_key, &self.doc_aad("body", document_id), &notes_blob)?;
+        let custom_fields = match custom_blob {
+            Some(blob) => {
+                let json = aead_decrypt(&meta_key, &self.doc_aad("custom_fields", document_id), &blob)?;
+                serde_json::from_slice::<Vec<DocumentField>>(&json).unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
+        let fields = DocumentFields {
+            title: &title,
+            number: &number,
+            notes: &notes,
+            custom_fields: &custom_fields,
+        };
+        self.reindex_document(document_id, &collection_id, &fields)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -162,6 +211,7 @@ impl Session {
             notes: notes.to_string(),
             custom_fields: custom_fields.to_vec(),
             file_ids: Vec::new(),
+            attachments: Vec::new(),
             deleted_at: None,
             created_at: now,
             updated_at: now,
@@ -277,6 +327,7 @@ impl Session {
             None => Vec::new(),
         };
         let file_ids = self.document_file_ids(&id)?;
+        let attachments = self.document_attachments(&id)?;
         Ok(Document {
             id,
             collection_id,
@@ -289,6 +340,7 @@ impl Session {
             notes,
             custom_fields,
             file_ids,
+            attachments,
             deleted_at,
             created_at,
             updated_at,
@@ -336,6 +388,7 @@ impl Session {
     }
 
     /// Attaches an encrypted file from the blob store to a document as a scan.
+    /// Attached files are owned by the document and hidden from general Files views.
     pub fn attach_document_file(&self, document_id: &str, file_id: &str) -> Result<()> {
         let conn = self.conn()?;
         let collection_id: String = conn
@@ -347,7 +400,7 @@ impl Session {
             .map_err(|_| JidarError::NotFound(format!("document {document_id}")))?;
         let file_collection: String = conn
             .query_row(
-                "SELECT collection_id FROM files WHERE id = ?1",
+                "SELECT collection_id FROM files WHERE id = ?1 AND deleted_at IS NULL",
                 params![file_id],
                 |r| r.get(0),
             )
@@ -355,21 +408,39 @@ impl Session {
         if file_collection != collection_id {
             return Err(JidarError::Storage("file and document are in different collections".into()));
         }
-        conn.execute(
-            "INSERT OR IGNORE INTO document_files (document_id, file_id, collection_id) VALUES (?1, ?2, ?3)",
-            params![document_id, file_id, collection_id],
-        )
-        .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO document_files (document_id, file_id, collection_id) VALUES (?1, ?2, ?3)",
+                params![document_id, file_id, collection_id],
+            )
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if inserted > 0 {
+            let _ = conn.execute(
+                "UPDATE documents SET updated_at = ?2 WHERE id = ?1",
+                params![document_id, now_unix() as i64],
+            );
+        }
+        self.reindex_document_by_id(document_id)?;
         Ok(())
     }
 
     pub fn detach_document_file(&self, document_id: &str, file_id: &str) -> Result<()> {
-        self.conn()?
+        let conn = self.conn()?;
+        let changed = conn
             .execute(
                 "DELETE FROM document_files WHERE document_id = ?1 AND file_id = ?2",
                 params![document_id, file_id],
             )
             .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if changed > 0 {
+            let _ = conn.execute(
+                "UPDATE documents SET updated_at = ?2 WHERE id = ?1",
+                params![document_id, now_unix() as i64],
+            );
+        }
+        if changed > 0 {
+            self.reindex_document_by_id(document_id)?;
+        }
         Ok(())
     }
 
@@ -402,6 +473,28 @@ impl Session {
     }
 
     pub fn purge_document(&self, document_id: &str) -> Result<()> {
+        let owned_files: Vec<String> = {
+            let conn = self.conn()?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT df.file_id FROM document_files df
+                     WHERE df.document_id = ?1
+                       AND NOT EXISTS (
+                         SELECT 1 FROM document_files other
+                         WHERE other.file_id = df.file_id AND other.document_id <> ?1
+                       )
+                     ORDER BY df.rowid",
+                )
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![document_id], |r| r.get::<_, String>(0))
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+            }
+            out
+        };
         let conn = self.conn()?;
         let changed = conn
             .execute("DELETE FROM documents WHERE id = ?1", params![document_id])
@@ -410,6 +503,17 @@ impl Session {
             return Err(JidarError::NotFound(format!("document {document_id}")));
         }
         let _ = conn.execute("DELETE FROM fts_documents WHERE item_id = ?1", params![document_id]);
+        let _ = conn.execute(
+            "DELETE FROM favourites WHERE item_type = 'document' AND item_id = ?1",
+            params![document_id],
+        );
+        let _ = conn.execute(
+            "DELETE FROM item_tags WHERE item_type = 'document' AND item_id = ?1",
+            params![document_id],
+        );
+        for file_id in owned_files {
+            self.purge_file(&file_id)?;
+        }
         Ok(())
     }
 

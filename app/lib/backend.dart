@@ -163,6 +163,13 @@ abstract class VaultDocumentBackend {
   Future<void> purgeDocument(int handle, String documentId);
   Future<void> attachDocumentFile(int handle, String documentId, String fileId);
   Future<void> detachDocumentFile(int handle, String documentId, String fileId);
+  Future<VaultFile> importDocumentImage(
+    int handle,
+    String documentId,
+    String name,
+    String mimeType,
+    Uint8List data,
+  );
   Future<List<ExpiringItem>> expiringItems(int handle, String collectionId, int withinDays);
 }
 

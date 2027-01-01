@@ -29,7 +29,7 @@ impl Session {
         BlobStore::new(self.vault_dir().join(BLOBS_DIR))
     }
 
-    fn file_aad(&self, column: &str, file_id: &str) -> Vec<u8> {
+    pub(crate) fn file_aad(&self, column: &str, file_id: &str) -> Vec<u8> {
         meta_aad(self.vault_id(), "files", column, file_id)
     }
 
@@ -37,6 +37,44 @@ impl Session {
     pub fn import_file(
         &self,
         collection_id: &str,
+        name: &str,
+        mime_type: Option<&str>,
+        data: &[u8],
+    ) -> Result<FileRecord> {
+        self.import_file_record(collection_id, None, name, mime_type, data)
+    }
+
+    /// Imports an image directly as a document-owned attachment: one encrypted
+    /// blob and one file row linked to the document in the same transaction.
+    pub fn import_document_image(
+        &self,
+        document_id: &str,
+        name: &str,
+        mime_type: Option<&str>,
+        data: &[u8],
+    ) -> Result<FileRecord> {
+        let collection_id: String = self
+            .conn()?
+            .query_row(
+                "SELECT collection_id FROM documents WHERE id = ?1 AND deleted_at IS NULL",
+                params![document_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| JidarError::NotFound(format!("document {document_id}")))?;
+        let record =
+            self.import_file_record(&collection_id, Some(document_id), name, mime_type, data)?;
+        let _ = self.conn()?.execute(
+            "UPDATE documents SET updated_at = ?2 WHERE id = ?1",
+            params![document_id, now_unix() as i64],
+        );
+        self.reindex_document_by_id(document_id)?;
+        Ok(record)
+    }
+
+    fn import_file_record(
+        &self,
+        collection_id: &str,
+        document_id: Option<&str>,
         name: &str,
         mime_type: Option<&str>,
         data: &[u8],
@@ -76,6 +114,16 @@ impl Session {
         if let Err(e) = self.store_file_key(&tx, collection_id, &file_id, &file_key) {
             let _ = self.blob_store().delete(&file_id);
             return Err(e);
+        }
+        if let Some(document_id) = document_id {
+            if let Err(e) = tx.execute(
+                "INSERT OR IGNORE INTO document_files (document_id, file_id, collection_id) VALUES (?1, ?2, ?3)",
+                params![document_id, file_id, collection_id],
+            ) {
+                let _ = tx.rollback();
+                let _ = self.blob_store().delete(&file_id);
+                return Err(JidarError::Storage(format!("cannot attach image: {e}")));
+            }
         }
         tx.commit()
             .map_err(|e| JidarError::Storage(format!("cannot commit file import: {e}")))?;
@@ -224,6 +272,120 @@ impl Session {
         Ok(Some(data.to_vec()))
     }
 
+    pub(crate) fn file_record(&self, file_id: &str) -> Result<Option<FileRecord>> {
+        let meta_key = self.master()?.meta_key();
+        let row = self
+            .conn()?
+            .query_row(
+                "SELECT id, collection_id, name, mime_type, size_bytes, chunk_count, chunk_size, thumbnail_blob_id, deleted_at, created_at, updated_at
+                 FROM files WHERE id = ?1",
+                params![file_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Vec<u8>>(2)?,
+                        r.get::<_, Option<Vec<u8>>>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, i64>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<i64>>(8)?,
+                        r.get::<_, i64>(9)?,
+                        r.get::<_, i64>(10)?,
+                    ))
+                },
+            )
+            .ok();
+        let Some((
+            id,
+            collection_id,
+            name_blob,
+            mime_blob,
+            size_bytes,
+            chunk_count,
+            chunk_size,
+            thumbnail_blob_id,
+            deleted_at,
+            created_at,
+            updated_at,
+        )) = row
+        else {
+            return Ok(None);
+        };
+        let name = open_text(&meta_key, &self.file_aad("name", &id), &name_blob)?;
+        let mime_type = open_opt_text(&meta_key, &self.file_aad("mime_type", &id), mime_blob)?;
+        Ok(Some(FileRecord {
+            id,
+            collection_id,
+            name,
+            mime_type,
+            size_bytes,
+            chunk_count,
+            chunk_size,
+            thumbnail_blob_id,
+            deleted_at,
+            created_at,
+            updated_at,
+        }))
+    }
+
+    pub(crate) fn document_attachments(&self, document_id: &str) -> Result<Vec<FileRecord>> {
+        let ids: Vec<String> = {
+            let conn = self.conn()?;
+            let mut stmt = conn
+                .prepare("SELECT file_id FROM document_files WHERE document_id = ?1 ORDER BY rowid")
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![document_id], |r| r.get::<_, String>(0))
+                .map_err(|e| JidarError::Storage(e.to_string()))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+            }
+            out
+        };
+        let mut out = Vec::new();
+        for id in ids {
+            if let Some(record) = self.file_record(&id)? {
+                if record.deleted_at.is_none() {
+                    out.push(record);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn document_attachment_names(&self, document_id: &str) -> Result<Vec<String>> {
+        Ok(self
+            .document_attachments(document_id)?
+            .into_iter()
+            .map(|f| f.name)
+            .collect())
+    }
+
+    pub(crate) fn linked_document_ids(&self, file_id: &str) -> Result<Vec<String>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT document_id FROM document_files WHERE file_id = ?1 ORDER BY rowid")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![file_id], |r| r.get::<_, String>(0))
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| JidarError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn reindex_linked_documents(&self, file_id: &str) -> Result<()> {
+        for document_id in self.linked_document_ids(file_id)? {
+            self.reindex_document_by_id(&document_id)?;
+        }
+        Ok(())
+    }
+
     pub fn list_files(
         &self,
         collection_id: &str,
@@ -231,12 +393,21 @@ impl Session {
     ) -> Result<Vec<FileRecord>> {
         let meta_key = self.master()?.meta_key();
         let conn = self.conn()?;
+        // Files attached to a document are owned by that document and stay out of
+        // general file listings. Deleted attachments still surface in Trash so
+        // restore and purge keep working.
         let sql = if include_deleted {
-            "SELECT id, collection_id, name, mime_type, size_bytes, chunk_count, chunk_size, thumbnail_blob_id, deleted_at, created_at, updated_at
-             FROM files WHERE collection_id = ?1 ORDER BY created_at DESC"
+            "SELECT f.id, f.collection_id, f.name, f.mime_type, f.size_bytes, f.chunk_count, f.chunk_size, f.thumbnail_blob_id, f.deleted_at, f.created_at, f.updated_at
+             FROM files f
+             WHERE f.collection_id = ?1
+               AND (f.deleted_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM document_files df WHERE df.file_id = f.id))
+             ORDER BY f.created_at DESC"
         } else {
-            "SELECT id, collection_id, name, mime_type, size_bytes, chunk_count, chunk_size, thumbnail_blob_id, deleted_at, created_at, updated_at
-             FROM files WHERE collection_id = ?1 AND deleted_at IS NULL ORDER BY created_at DESC"
+            "SELECT f.id, f.collection_id, f.name, f.mime_type, f.size_bytes, f.chunk_count, f.chunk_size, f.thumbnail_blob_id, f.deleted_at, f.created_at, f.updated_at
+             FROM files f
+             WHERE f.collection_id = ?1 AND f.deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM document_files df WHERE df.file_id = f.id)
+             ORDER BY f.created_at DESC"
         };
         let mut stmt = conn.prepare(sql).map_err(|e| JidarError::Storage(e.to_string()))?;
         let rows = stmt
@@ -304,6 +475,7 @@ impl Session {
         if changed == 0 {
             return Err(JidarError::NotFound(format!("file {file_id}")));
         }
+        self.reindex_linked_documents(file_id)?;
         Ok(())
     }
 
@@ -319,12 +491,14 @@ impl Session {
         if changed == 0 {
             return Err(JidarError::NotFound(format!("deleted file {file_id}")));
         }
+        self.reindex_linked_documents(file_id)?;
         Ok(())
     }
 
     /// Permanently removes a file record, its wrapped key, its thumbnail blob and
     /// its encrypted blob.
     pub fn purge_file(&self, file_id: &str) -> Result<()> {
+        let linked_docs = self.linked_document_ids(file_id)?;
         let thumb: Option<String> = self
             .conn()?
             .query_row(
@@ -345,7 +519,19 @@ impl Session {
         if let Some(id) = thumb {
             let _ = self.blob_store().delete(&id);
         }
-        let _ = self.conn()?.execute("DELETE FROM fts_files WHERE item_id = ?1", params![file_id]);
+        let conn = self.conn()?;
+        let _ = conn.execute("DELETE FROM fts_files WHERE item_id = ?1", params![file_id]);
+        let _ = conn.execute(
+            "DELETE FROM favourites WHERE item_type = 'file' AND item_id = ?1",
+            params![file_id],
+        );
+        let _ = conn.execute(
+            "DELETE FROM item_tags WHERE item_type = 'file' AND item_id = ?1",
+            params![file_id],
+        );
+        for document_id in linked_docs {
+            self.reindex_document_by_id(&document_id)?;
+        }
         Ok(())
     }
 
@@ -373,6 +559,7 @@ impl Session {
                 params![file_id, collection_id, new_name],
             );
         }
+        self.reindex_linked_documents(file_id)?;
         Ok(())
     }
 

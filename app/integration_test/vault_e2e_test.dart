@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:jidar/collection_seeds.dart';
@@ -543,5 +544,107 @@ void main() {
     final purgedSearch = await finalCheck.searchGlobal(finalHandle, query: 'Jidar guide');
     expect(purgedSearch.where((h) => h.itemId == guide.id), isEmpty);
     await finalCheck.lock(finalHandle);
+  });
+
+  testWidgets('ID & Cards image storage works against the real Rust core', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('jidar-doc-images-e2e-');
+    final vaultPath = '${tmp.path}${Platform.pathSeparator}vault';
+    const passphrase = 'jidar-doc-images-e2e-passphrase';
+
+    final setup = RustVaultBackend();
+    await setup.createVault(vaultPath, passphrase);
+    final handle = await setup.unlock(vaultPath, passphrase);
+    final collections = await seedPrebuiltCollections(setup, handle);
+    final personal = collections.firstWhere((c) => c.name == 'Personal');
+    await setup.setSetting(handle, 'clipboard_clear_seconds', '0');
+    await setup.setSetting(handle, 'fetch_link_metadata', 'false');
+    await setup.lock(handle);
+
+    final probe = Uint8List.fromList(base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    ));
+    XFile picked(String name) =>
+        XFile.fromData(Uint8List.fromList(probe), path: name, mimeType: 'image/png');
+    var picks = 0;
+    Future<List<XFile>> picker() async {
+      picks++;
+      if (picks == 1) return [picked('front.png'), picked('back.png')];
+      return [picked('third.png')];
+    }
+
+    await tester.pumpWidget(JidarApp(
+      backend: RustVaultBackend(),
+      vaultPath: vaultPath,
+      documentImagePicker: picker,
+    ));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
+
+    Future<void> go(String section) async {
+      final finder = find.byKey(Key('section-$section'));
+      await tester.ensureVisible(finder);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(finder);
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+
+    await go('documents');
+    await pumpUntil(tester, find.byKey(const Key('new-document-button')));
+    await tester.tap(find.byKey(const Key('new-document-button')));
+    await pumpUntil(tester, find.byKey(const Key('document-title')));
+    await tester.enterText(find.byKey(const Key('document-title')), 'Passport');
+    await tester.ensureVisible(find.byKey(const Key('document-save')));
+    await tester.tap(find.byKey(const Key('document-save')));
+    await pumpUntil(tester, find.byKey(const Key('document-scans-dialog')));
+
+    await tester.ensureVisible(find.byKey(const Key('attach-scan')));
+    await tester.tap(find.byKey(const Key('attach-scan')));
+    await pumpUntil(tester, find.text('front.png'), timeout: const Duration(seconds: 60));
+    await pumpUntil(tester, find.text('back.png'), timeout: const Duration(seconds: 60));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final check = RustVaultBackend();
+    final checkHandle = await check.unlock(vaultPath, passphrase);
+    final docs = await check.listDocuments(checkHandle, personal.id);
+    final stored = docs.singleWhere((d) => d.title == 'Passport');
+    expect(stored.attachments.map((a) => a.name).toList(), ['front.png', 'back.png']);
+    expect((await check.listFiles(checkHandle, personal.id)).where((f) => f.name.contains('.png')), isEmpty);
+    final frontId = stored.attachments.first.id;
+    final backId = stored.attachments.last.id;
+    expect(await check.readFile(checkHandle, frontId), probe);
+
+    // Preview the image from the gallery.
+    await tester.tap(find.byKey(Key('document-image-preview-$frontId')));
+    await pumpUntil(tester, find.byTooltip('Close preview'));
+    await tester.tap(find.byTooltip('Close preview'));
+    await pumpUntilGone(tester, find.byTooltip('Close preview'));
+
+    // Detach keeps the image as an ordinary file; delete moves it to Trash.
+    await tester.tap(find.byKey(Key('document-image-detach-$frontId')));
+    await pumpUntilGone(tester, find.byKey(Key('document-manage-thumb-$frontId')));
+    await tester.tap(find.byKey(Key('document-image-delete-$backId')));
+    await pumpUntilGone(tester, find.byKey(Key('document-manage-thumb-$backId')));
+    await tester.tap(find.text('Done'));
+    await pumpUntilGone(tester, find.byKey(const Key('document-scans-dialog')));
+
+    final afterDetach = await check.listDocuments(checkHandle, personal.id);
+    expect(afterDetach.single.attachments, isEmpty);
+    final visibleFiles = await check.listFiles(checkHandle, personal.id);
+    expect(visibleFiles.where((f) => f.id == frontId), hasLength(1));
+    expect(visibleFiles.where((f) => f.id == backId), isEmpty);
+
+    await go('deleted');
+    await pumpUntil(tester, find.text('back.png'));
+    await tester.tap(find.byKey(Key('restore-file-$backId')));
+    await pumpUntilGone(tester, find.text('back.png'));
+
+    await go('documents');
+    await pumpUntil(tester, find.byKey(const Key('document-Passport')));
+    final restored = await check.listDocuments(checkHandle, personal.id);
+    expect(restored.single.attachments.map((a) => a.id).toList(), [backId]);
+    expect(await check.readFile(checkHandle, backId), probe);
+    await check.lock(checkHandle);
   });
 }

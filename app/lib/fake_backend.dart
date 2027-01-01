@@ -273,11 +273,31 @@ class FakeVaultBackend implements VaultBackend {
           expiry: d.expiry,
           notes: d.notes,
           customFields: d.customFields,
-          fileIds: const [],
+          fileIds: d.fileIds,
+          attachments: d.attachments,
           deletedAt: d.deletedAt,
           createdAt: d.createdAt,
           updatedAt: _now(),
         );
+        final linked = _documentFiles[d.id] ?? const <String>[];
+        final vaultFiles = _files[vault] ?? <VaultFile>[];
+        for (var j = 0; j < vaultFiles.length; j++) {
+          final f = vaultFiles[j];
+          if (linked.contains(f.id) && f.collectionId != targetCollectionId) {
+            vaultFiles[j] = VaultFile(
+              id: f.id,
+              collectionId: targetCollectionId,
+              folderId: '',
+              name: f.name,
+              mimeType: f.mimeType,
+              sizeBytes: f.sizeBytes,
+              chunkCount: f.chunkCount,
+              deletedAt: f.deletedAt,
+              createdAt: f.createdAt,
+              updatedAt: _now(),
+            );
+          }
+        }
       case 'secret':
         final list = _secrets[vault]!;
         final i = list.indexWhere((s) => s.id == itemId);
@@ -334,10 +354,23 @@ class FakeVaultBackend implements VaultBackend {
     }
   }
 
+  bool _isLinkedToDocument(String fileId) =>
+      _documentFiles.values.any((ids) => ids.contains(fileId));
+
+  List<String> _linkedDocumentIds(String fileId) => _documentFiles.entries
+      .where((e) => e.value.contains(fileId))
+      .map((e) => e.key)
+      .toList();
+
   @override
   Future<List<VaultFile>> listFiles(int handle, String collectionId, {bool includeDeleted = false}) async {
     final list = _files[_vault(handle)]!
-        .where((f) => f.collectionId == collectionId && (includeDeleted || !f.isDeleted))
+        .where((f) {
+          if (f.collectionId != collectionId) return false;
+          final linked = _isLinkedToDocument(f.id);
+          if (!includeDeleted) return !f.isDeleted && !linked;
+          return f.isDeleted || !linked;
+        })
         .toList();
     return list;
   }
@@ -474,6 +507,11 @@ class FakeVaultBackend implements VaultBackend {
     _files[_vault(handle)]!.removeWhere((f) => f.id == fileId);
     _blobs.remove(fileId);
     _fileThumbnails.remove(fileId);
+    for (final ids in _documentFiles.values) {
+      ids.remove(fileId);
+    }
+    final favs = _favourites[_vault(handle)];
+    favs?.removeWhere((f) => f.itemType == 'file' && f.itemId == fileId);
   }
 
   @override
@@ -913,6 +951,16 @@ class FakeVaultBackend implements VaultBackend {
 
   String _docId() => 'doc${_docSeq++}';
 
+  List<VaultFile> _documentAttachments(String vault, String documentId) {
+    final files = _files[vault] ?? const <VaultFile>[];
+    final ids = _documentFiles[documentId] ?? const <String>[];
+    final byId = {for (final f in files) f.id: f};
+    return [
+      for (final id in ids)
+        if (byId[id] != null && !byId[id]!.isDeleted) byId[id]!,
+    ];
+  }
+
   @override
   Future<List<VaultDocument>> listDocuments(
     int handle,
@@ -934,6 +982,7 @@ class FakeVaultBackend implements VaultBackend {
               notes: d.notes,
               customFields: d.customFields,
               fileIds: List<String>.from(_documentFiles[d.id] ?? const []),
+              attachments: _documentAttachments(vault, d.id),
               deletedAt: d.deletedAt,
               createdAt: d.createdAt,
               updatedAt: d.updatedAt,
@@ -968,6 +1017,7 @@ class FakeVaultBackend implements VaultBackend {
       notes: notes,
       customFields: customFields,
       fileIds: const [],
+      attachments: const [],
       deletedAt: 0,
       createdAt: now,
       updatedAt: now,
@@ -1006,6 +1056,7 @@ class FakeVaultBackend implements VaultBackend {
       notes: notes,
       customFields: customFields,
       fileIds: _documentFiles[old.id] ?? const [],
+      attachments: _documentAttachments(vault, old.id),
       deletedAt: old.deletedAt,
       createdAt: old.createdAt,
       updatedAt: _now(),
@@ -1033,6 +1084,7 @@ class FakeVaultBackend implements VaultBackend {
       notes: d.notes,
       customFields: d.customFields,
       fileIds: d.fileIds,
+      attachments: d.attachments,
       deletedAt: _now(),
       createdAt: d.createdAt,
       updatedAt: _now(),
@@ -1058,6 +1110,7 @@ class FakeVaultBackend implements VaultBackend {
       notes: d.notes,
       customFields: d.customFields,
       fileIds: d.fileIds,
+      attachments: _documentAttachments(vault, d.id),
       deletedAt: 0,
       createdAt: d.createdAt,
       updatedAt: _now(),
@@ -1067,11 +1120,30 @@ class FakeVaultBackend implements VaultBackend {
   @override
   Future<void> purgeDocument(int handle, String documentId) async {
     final vault = _vault(handle);
+    final linked = List<String>.from(_documentFiles[documentId] ?? const []);
     _documents[vault]?.removeWhere((d) => d.id == documentId);
+    _documentFiles.remove(documentId);
+    for (final fileId in linked) {
+      if (_linkedDocumentIds(fileId).isEmpty) {
+        _files[vault]?.removeWhere((f) => f.id == fileId);
+        _blobs.remove(fileId);
+        _fileThumbnails.remove(fileId);
+      }
+    }
+    final favs = _favourites[vault];
+    favs?.removeWhere((f) => f.itemType == 'document' && f.itemId == documentId);
   }
 
   @override
   Future<void> attachDocumentFile(int handle, String documentId, String fileId) async {
+    final vault = _vault(handle);
+    final doc = _documents[vault]?.where((d) => d.id == documentId).firstOrNull;
+    if (doc == null) throw StateError('not found');
+    final file = _files[vault]?.where((f) => f.id == fileId && !f.isDeleted).firstOrNull;
+    if (file == null) throw StateError('not found');
+    if (file.collectionId != doc.collectionId) {
+      throw StateError('file and document are in different collections');
+    }
     final list = _documentFiles.putIfAbsent(documentId, () => []);
     if (!list.contains(fileId)) list.add(fileId);
   }
@@ -1079,6 +1151,22 @@ class FakeVaultBackend implements VaultBackend {
   @override
   Future<void> detachDocumentFile(int handle, String documentId, String fileId) async {
     _documentFiles[documentId]?.remove(fileId);
+  }
+
+  @override
+  Future<VaultFile> importDocumentImage(
+    int handle,
+    String documentId,
+    String name,
+    String mimeType,
+    Uint8List data,
+  ) async {
+    final vault = _vault(handle);
+    final doc = _documents[vault]?.where((d) => d.id == documentId && !d.isDeleted).firstOrNull;
+    if (doc == null) throw StateError('not found');
+    final file = await importFile(handle, doc.collectionId, name, mimeType, data);
+    await attachDocumentFile(handle, documentId, file.id);
+    return file;
   }
 
   @override
@@ -1360,6 +1448,7 @@ class FakeVaultBackend implements VaultBackend {
     }
     for (final f in _files[vault] ?? <VaultFile>[]) {
       if (f.isDeleted) continue;
+      if (_isLinkedToDocument(f.id)) continue;
       out.add(GlobalSearchHit(
         itemType: 'file',
         itemId: f.id,

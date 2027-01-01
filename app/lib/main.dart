@@ -27,11 +27,13 @@ class JidarApp extends StatefulWidget {
     required this.backend,
     required this.vaultPath,
     this.appearanceStore,
+    this.documentImagePicker,
   });
 
   final VaultBackend backend;
   final String vaultPath;
   final AppearanceStore? appearanceStore;
+  final DocumentImagePicker? documentImagePicker;
 
   @override
   State<JidarApp> createState() => _JidarAppState();
@@ -103,6 +105,9 @@ class _JidarAppState extends State<JidarApp> {
     if (!_controller.unlocked) {
       return UnlockScreen(controller: _controller);
     }
-    return VaultShell(controller: _controller);
+    return VaultShell(
+      controller: _controller,
+      documentImagePicker: widget.documentImagePicker,
+    );
   }
 }

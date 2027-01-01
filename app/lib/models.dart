@@ -304,6 +304,7 @@ class VaultDocument {
     required this.notes,
     required this.customFields,
     required this.fileIds,
+    required this.attachments,
     required this.deletedAt,
     required this.createdAt,
     required this.updatedAt,
@@ -320,6 +321,7 @@ class VaultDocument {
   final String notes;
   final List<DocumentField> customFields;
   final List<String> fileIds;
+  final List<VaultFile> attachments;
   final int deletedAt;
   final int createdAt;
   final int updatedAt;

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../document_image_thumb.dart';
 import '../file_grid_card.dart';
 import '../file_kinds.dart';
 import '../file_thumbnails.dart';
@@ -22,11 +23,19 @@ import '../widgets/brand.dart';
 
 enum _FileSectionKind { all, documents, photos, videos }
 
+typedef DocumentImagePicker = Future<List<XFile>> Function();
+
 class VaultShell extends StatefulWidget {
-  const VaultShell({super.key, required this.controller, this.thumbnailGenerator});
+  const VaultShell({
+    super.key,
+    required this.controller,
+    this.thumbnailGenerator,
+    this.documentImagePicker,
+  });
 
   final VaultController controller;
   final ThumbnailGenerator? thumbnailGenerator;
+  final DocumentImagePicker? documentImagePicker;
 
   @override
   State<VaultShell> createState() => _VaultShellState();
@@ -38,6 +47,7 @@ class _VaultShellState extends State<VaultShell> {
   String _linkKindFilter = '';
   String _collectionTypeFilter = '';
   bool _dragging = false;
+  bool _documentDragging = false;
   late final ThumbnailService _thumbnails;
   bool _helloBusy = false;
   final TextEditingController _documentSearchCtrl = TextEditingController();
@@ -1594,51 +1604,179 @@ class _VaultShellState extends State<VaultShell> {
           d.number.toLowerCase().contains(query) ||
           d.notes.toLowerCase().contains(query) ||
           d.customFields.any((f) =>
-              f.label.toLowerCase().contains(query) || f.value.toLowerCase().contains(query));
+              f.label.toLowerCase().contains(query) || f.value.toLowerCase().contains(query)) ||
+          d.attachments.any((a) => a.name.toLowerCase().contains(query));
     }).toList();
-    return Padding(
-      padding: const EdgeInsets.all(jidarPagePadding),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _PageHeader(
-            title: 'IDs & Cards',
-            subtitle: 'Default Storage · document records and scans',
-            actions: [
-              FilledButton.icon(
-                key: const Key('new-document-button'),
-                onPressed: () => _editDocument(context, null),
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('New ID / card'),
-              ),
-            ],
-          ),
-          TextField(
-            key: const Key('document-search'),
-            controller: _documentSearchCtrl,
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search, size: 20),
-              hintText: 'Search titles, numbers, notes and custom fields',
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _documentDragging = true),
+      onDragExited: (_) => setState(() => _documentDragging = false),
+      onDragDone: (detail) async {
+        setState(() => _documentDragging = false);
+        await _importDroppedDocumentImages(context, detail.files, c.documents);
+      },
+      child: Padding(
+        padding: const EdgeInsets.all(jidarPagePadding),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _PageHeader(
+              title: 'IDs & Cards',
+              subtitle: 'Default Storage · document records and scans',
+              actions: [
+                FilledButton.icon(
+                  key: const Key('new-document-button'),
+                  onPressed: () => _editDocument(context, null),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('New ID / card'),
+                ),
+              ],
             ),
-            onChanged: (v) => setState(() => _documentQuery = v),
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: docs.isEmpty
-                ? const _EmptyState(
-                    icon: Icons.badge_outlined,
-                    title: 'No IDs or cards yet.',
-                    hint: 'Add a record to track its number, dates and attached scans.',
-                  )
-                : ListView.separated(
-                    itemCount: docs.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, i) => _documentTile(context, docs[i]),
-                  ),
-          ),
-        ],
+            if (_documentDragging)
+              Container(
+                key: const Key('document-drop-banner'),
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(jidarRadiusMd),
+                ),
+                child: const Text('Drop images here to attach them to an ID / card.'),
+              ),
+            TextField(
+              key: const Key('document-search'),
+              controller: _documentSearchCtrl,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search, size: 20),
+                hintText: 'Search titles, numbers, notes, fields and image names',
+              ),
+              onChanged: (v) => setState(() => _documentQuery = v),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: docs.isEmpty
+                  ? const _EmptyState(
+                      icon: Icons.badge_outlined,
+                      title: 'No IDs or cards yet.',
+                      hint: 'Add a record to track its number, dates and attached images.',
+                    )
+                  : ListView.separated(
+                      itemCount: docs.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, i) => _documentTile(context, docs[i]),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Future<List<XFile>> _pickDocumentImageFiles(BuildContext context) async {
+    final injected = widget.documentImagePicker;
+    if (injected != null) return injected();
+    try {
+      final extensions = photoExtensions.toList()..sort();
+      return await _withPicker(
+            () => openFiles(
+              acceptedTypeGroups: [
+                XTypeGroup(label: 'Images', extensions: extensions),
+              ],
+            ),
+          ) ??
+          const <XFile>[];
+    } catch (e) {
+      if (context.mounted) {
+        _toast(context, 'Could not open the image picker: ${c.friendlyError(e)}');
+      }
+      return const <XFile>[];
+    }
+  }
+
+  Future<void> _importPickedDocumentImages(
+    BuildContext context,
+    VaultDocument doc,
+    List<XFile> files,
+  ) async {
+    var imported = 0;
+    var skipped = 0;
+    for (final file in files) {
+      try {
+        final mime = _mimeFor(file.name);
+        if (fileKindFor(file.name, mime) != VaultFileKind.photo) {
+          skipped++;
+          continue;
+        }
+        final bytes = await file.readAsBytes();
+        if (!mounted) return;
+        final result = await c.importDocumentImage(doc.id, file.name, mime, bytes);
+        if (result != null) imported++;
+      } catch (e) {
+        if (context.mounted) {
+          _toast(context, 'Could not add ${file.name}: ${c.friendlyError(e)}');
+        }
+      }
+    }
+    if (context.mounted) {
+      if (imported > 0) {
+        _toast(
+          context,
+          'Added $imported image${imported == 1 ? '' : 's'} to "${doc.title.isEmpty ? 'Untitled document' : doc.title}".',
+        );
+      }
+      if (skipped > 0) {
+        _toast(context, 'Only images can be attached to an ID or card.');
+      }
+    }
+  }
+
+  Future<void> _pickAndImportDocumentImages(
+    BuildContext context,
+    VaultDocument doc,
+  ) async {
+    final picked = await _pickDocumentImageFiles(context);
+    if (picked.isEmpty || !context.mounted) return;
+    await _importPickedDocumentImages(context, doc, picked);
+  }
+
+  Future<void> _importDroppedDocumentImages(
+    BuildContext context,
+    List<XFile> files,
+    List<VaultDocument> docs,
+  ) async {
+    final images = files
+        .where((f) => fileKindFor(f.name, _mimeFor(f.name)) == VaultFileKind.photo)
+        .toList();
+    if (!context.mounted) return;
+    if (images.isEmpty) {
+      _toast(context, 'Drop image files to attach them to an ID or card.');
+      return;
+    }
+    if (docs.isEmpty) {
+      _toast(context, 'Create an ID or card first, then drop images onto it.');
+      return;
+    }
+    VaultDocument? target;
+    if (docs.length == 1) {
+      target = docs.first;
+    } else {
+      target = await showDialog<VaultDocument>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Attach images to…'),
+          children: [
+            for (final doc in docs)
+              SimpleDialogOption(
+                key: Key('drop-to-${doc.id}'),
+                onPressed: () => Navigator.of(context).pop(doc),
+                child: Text(doc.title.isEmpty ? 'Untitled document' : doc.title),
+              ),
+          ],
+        ),
+      );
+    }
+    if (target == null || !context.mounted) return;
+    await _importPickedDocumentImages(context, target, images);
   }
 
   Widget _documentTile(BuildContext context, VaultDocument doc) {
@@ -1649,7 +1787,8 @@ class _VaultShellState extends State<VaultShell> {
       documentCategoryLabel(doc.category),
       if (doc.number.isNotEmpty) 'No. ${doc.number}',
       if (doc.expiry > 0) 'expires ${_dateLabel(doc.expiry)}',
-      if (doc.fileIds.isNotEmpty) '${doc.fileIds.length} scan${doc.fileIds.length == 1 ? '' : 's'}',
+      if (doc.attachments.isNotEmpty)
+        '${doc.attachments.length} image${doc.attachments.length == 1 ? '' : 's'}',
     ];
     return ListTile(
       key: Key('document-${doc.title}'),
@@ -1675,17 +1814,54 @@ class _VaultShellState extends State<VaultShell> {
                 ],
               ),
             ),
+          if (doc.attachments.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: SizedBox(
+                height: 54,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: doc.attachments.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
+                  itemBuilder: (context, i) {
+                    final image = doc.attachments[i];
+                    return DocumentImageThumb(
+                      key: Key('document-thumb-${doc.id}-${image.id}'),
+                      file: image,
+                      thumbnails: _thumbnails,
+                      size: 52,
+                      onTap: () => _previewFile(context, image),
+                    );
+                  },
+                ),
+              ),
+            ),
         ],
       ),
-      trailing: PopupMenuButton<String>(
-        key: Key('document-menu-${doc.title}'),
-        icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
-        onSelected: (action) => _documentAction(context, doc, action),
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'edit', child: Text('Edit')),
-          PopupMenuItem(value: 'move', child: Text('Move to collection…')),
-          PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
-          PopupMenuItem(value: 'delete', child: Text('Delete')),
+      onTap: () => _editDocument(context, doc),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: Key('document-add-image-${doc.title}'),
+            tooltip: 'Add images',
+            icon: Icon(Icons.add_photo_alternate_outlined,
+                size: 20, color: theme.colorScheme.onSurfaceVariant),
+            onPressed: () => _pickAndImportDocumentImages(context, doc),
+          ),
+          PopupMenuButton<String>(
+            key: Key('document-menu-${doc.title}'),
+            tooltip: 'Document actions',
+            icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
+            onSelected: (action) => _documentAction(context, doc, action),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit')),
+              PopupMenuItem(value: 'images', child: Text('Manage images…')),
+              PopupMenuItem(value: 'move', child: Text('Move to collection…')),
+              PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
+              PopupMenuItem(value: 'delete', child: Text('Delete')),
+            ],
+          ),
         ],
       ),
     );
@@ -1695,6 +1871,9 @@ class _VaultShellState extends State<VaultShell> {
     switch (action) {
       case 'edit':
         await _editDocument(context, doc);
+        break;
+      case 'images':
+        await _manageDocumentImages(context, doc);
         break;
       case 'move':
         await _moveItemToCollection(
@@ -1718,11 +1897,6 @@ class _VaultShellState extends State<VaultShell> {
     if (mounted) setState(() => _documentQuery = '');
   }
 
-  String _mimeForScan(String name) {
-    final mime = _mimeFor(name);
-    return mime;
-  }
-
   Future<void> _editDocument(BuildContext context, VaultDocument? existing) async {
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final numberCtrl = TextEditingController(text: existing?.number ?? '');
@@ -1733,9 +1907,6 @@ class _VaultShellState extends State<VaultShell> {
     int expiry = existing?.expiry ?? 0;
     final fields = List<DocumentField>.from(existing?.customFields ?? const []);
     final selectedTags = existing == null ? <String>{} : c.tagsForItem('document', existing.id);
-    final knownFiles = {
-      for (final f in c.files) f.id: f.name,
-    };
     String? validationError;
     var fieldsVersion = 0;
 
@@ -2002,91 +2173,173 @@ class _VaultShellState extends State<VaultShell> {
           }
         }
       }
-      if (target != null && context.mounted) await _manageScans(context, target, knownFiles);
+      if (target != null && context.mounted) await _manageDocumentImages(context, target);
     } catch (e) {
       if (context.mounted) _toast(context, c.friendlyError(e));
     }
   }
 
-  Future<void> _manageScans(
-    BuildContext context,
-    VaultDocument doc,
-    Map<String, String> knownFiles,
-  ) async {
+  Future<void> _manageDocumentImages(BuildContext context, VaultDocument doc) async {
     if (!context.mounted) return;
+    var dragging = false;
     await showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) {
           final current = c.documents.where((d) => d.id == doc.id).firstOrNull;
-          final files = current?.fileIds ?? const <String>[];
-          return AlertDialog(
-            key: const Key('document-scans-dialog'),
-            title: Text('Scans for "${doc.title}"'),
-            content: SizedBox(
-              width: 420,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (files.isEmpty)
-                    const Text('No scans attached yet.')
-                  else
-                    for (final id in files)
-                      ListTile(
-                        dense: true,
-                        leading: const Icon(Icons.image_outlined),
-                        title: Text(knownFiles[id] ?? 'scan'),
-                        trailing: IconButton(
-                          tooltip: 'Detach',
-                          icon: const Icon(Icons.link_off),
-                          onPressed: () async {
-                            try {
-                              await c.detachDocumentFile(doc.id, id);
-                              if (context.mounted) setState(() {});
-                            } catch (e) {
-                              if (context.mounted) _toast(context, c.friendlyError(e));
-                            }
-                          },
+          final title = (current ?? doc).title;
+          final displayTitle = title.isEmpty ? 'Untitled document' : title;
+          final images = current?.attachments ?? const <VaultFile>[];
+          final theme = Theme.of(context);
+          return DropTarget(
+            onDragEntered: (_) => setState(() => dragging = true),
+            onDragExited: (_) => setState(() => dragging = false),
+            onDragDone: (detail) async {
+              setState(() => dragging = false);
+              await _importPickedDocumentImages(context, current ?? doc, detail.files);
+              if (context.mounted) setState(() {});
+            },
+            child: AlertDialog(
+              key: const Key('document-scans-dialog'),
+              title: Text('Images for "$displayTitle"'),
+              content: SizedBox(
+                width: 520,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (dragging)
+                        Container(
+                          key: const Key('document-images-drop-banner'),
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(jidarRadiusMd),
+                          ),
+                          child: const Text('Drop images to attach them to this ID / card.'),
                         ),
+                      if (images.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text('No images attached yet.'),
+                        )
+                      else
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            for (final image in images)
+                              _documentImageCard(
+                                context,
+                                current ?? doc,
+                                image,
+                                setState,
+                              ),
+                          ],
+                        ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        key: const Key('attach-scan'),
+                        onPressed: () async {
+                          final picked = await _pickDocumentImageFiles(context);
+                          if (picked.isEmpty || !context.mounted) return;
+                          await _importPickedDocumentImages(context, current ?? doc, picked);
+                          if (context.mounted) setState(() {});
+                        },
+                        icon: const Icon(Icons.add_photo_alternate_outlined),
+                        label: const Text('Add images'),
                       ),
-                  const SizedBox(height: 8),
-                  FilledButton.icon(
-                    key: const Key('attach-scan'),
-                    onPressed: () async {
-                      try {
-                        final picked = await _withPicker(() => openFiles(
-                              acceptedTypeGroups: const [XTypeGroup(label: 'All files')],
-                            )) ??
-                            const <XFile>[];
-                        for (final file in picked) {
-                          final bytes = await file.readAsBytes();
-                          final imported = await c.importFile(
-                            file.name,
-                            _mimeForScan(file.name),
-                            bytes,
-                          );
-                          if (imported != null) {
-                            knownFiles[imported.id] = file.name;
-                            await c.attachDocumentFile(doc.id, imported.id);
-                          }
-                        }
-                        if (context.mounted) setState(() {});
-                      } catch (e) {
-                        if (context.mounted) _toast(context, c.friendlyError(e));
-                      }
-                    },
-                    icon: const Icon(Icons.attach_file),
-                    label: const Text('Attach scan'),
+                    ],
                   ),
-                ],
+                ),
               ),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Done'),
+                ),
+              ],
             ),
-            actions: [
-              FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
-            ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _documentImageCard(
+    BuildContext context,
+    VaultDocument doc,
+    VaultFile image,
+    StateSetter setDialogState,
+  ) {
+    final theme = Theme.of(context);
+    return SizedBox(
+      width: 148,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DocumentImageThumb(
+            key: Key('document-manage-thumb-${image.id}'),
+            file: image,
+            thumbnails: _thumbnails,
+            size: 120,
+            onTap: () => _previewFile(context, image),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            image.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall,
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                key: Key('document-image-preview-${image.id}'),
+                tooltip: 'Preview',
+                icon: const Icon(Icons.zoom_in_outlined, size: 18),
+                onPressed: () => _previewFile(context, image),
+              ),
+              IconButton(
+                key: Key('document-image-detach-${image.id}'),
+                tooltip: 'Detach (keep as file)',
+                icon: const Icon(Icons.link_off, size: 18),
+                onPressed: () async {
+                  try {
+                    await c.detachDocumentFile(doc.id, image.id);
+                    if (context.mounted) {
+                      setDialogState(() {});
+                      _toast(context, 'Detached ${image.name}. It stays under Files.');
+                    }
+                  } catch (e) {
+                    if (context.mounted) _toast(context, c.friendlyError(e));
+                  }
+                },
+              ),
+              IconButton(
+                key: Key('document-image-delete-${image.id}'),
+                tooltip: 'Delete image',
+                icon: Icon(Icons.delete_outline, size: 18, color: theme.colorScheme.error),
+                onPressed: () async {
+                  try {
+                    await c.deleteFile(image.id);
+                    if (context.mounted) {
+                      setDialogState(() {});
+                      _toast(context, 'Moved ${image.name} to Trash.');
+                    }
+                  } catch (e) {
+                    if (context.mounted) _toast(context, c.friendlyError(e));
+                  }
+                },
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -2621,6 +2874,7 @@ class _VaultShellState extends State<VaultShell> {
                         leading: _IconBadge(
                           icon: item.itemType == 'document' ? Icons.badge_outlined : Icons.key_outlined,
                         ),
+                        onTap: () => _openStoredItem(context, item.itemType, item.itemId),
                         title: Text(item.title),
                         subtitle: _mutedText(
                           theme,
@@ -2756,8 +3010,10 @@ class _VaultShellState extends State<VaultShell> {
             ),
         ],
       ),
+      onTap: () => _editSecret(context, secret),
       trailing: PopupMenuButton<String>(
         key: Key('secret-menu-${secret.title}'),
+        tooltip: 'Secret actions',
         icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
         onSelected: (action) => _secretAction(context, secret, action),
         itemBuilder: (_) => const [
@@ -3142,6 +3398,7 @@ class _VaultShellState extends State<VaultShell> {
                         ListTile(
                           leading: _IconBadge(icon: _itemTypeIcon(f.itemType)),
                           title: Text(titles['${f.itemType}:${f.itemId}']!),
+                          onTap: () => _openStoredItem(context, f.itemType, f.itemId),
                           trailing: IconButton(
                             key: Key('favourite-${f.itemType}-${f.itemId}'),
                             tooltip: 'Remove favourite',
@@ -3333,25 +3590,42 @@ class _VaultShellState extends State<VaultShell> {
     try {
       await c.focusHit(hit);
       if (!context.mounted) return;
-      switch (hit.itemType) {
-        case 'note':
-          final note = c.notes.where((n) => n.id == hit.itemId).firstOrNull;
-          if (note != null) await _editNote(context, note);
-        case 'file':
-          final file = c.files.where((f) => f.id == hit.itemId).firstOrNull;
-          if (file != null) await _previewFile(context, file);
-        case 'document':
-          final doc = c.documents.where((d) => d.id == hit.itemId).firstOrNull;
-          if (doc != null) await _editDocument(context, doc);
-        case 'secret':
-          final secret = c.secrets.where((s) => s.id == hit.itemId).firstOrNull;
-          if (secret != null) await _editSecret(context, secret);
-        case 'link':
-          final link = c.links.where((l) => l.id == hit.itemId).firstOrNull;
-          if (link != null) await _editLink(context, link);
-      }
+      await _openStoredItem(context, hit.itemType, hit.itemId);
     } catch (e) {
       if (context.mounted) _toast(context, c.friendlyError(e));
+    }
+  }
+
+  Future<void> _openStoredItem(
+    BuildContext context,
+    String itemType,
+    String itemId,
+  ) async {
+    var found = false;
+    switch (itemType) {
+      case 'note':
+        final note = c.notes.where((n) => n.id == itemId).firstOrNull;
+        found = note != null;
+        if (note != null) await _editNote(context, note);
+      case 'file':
+        final file = c.files.where((f) => f.id == itemId).firstOrNull;
+        found = file != null;
+        if (file != null) await _previewFile(context, file);
+      case 'document':
+        final doc = c.documents.where((d) => d.id == itemId).firstOrNull;
+        found = doc != null;
+        if (doc != null) await _editDocument(context, doc);
+      case 'secret':
+        final secret = c.secrets.where((s) => s.id == itemId).firstOrNull;
+        found = secret != null;
+        if (secret != null) await _editSecret(context, secret);
+      case 'link':
+        final link = c.links.where((l) => l.id == itemId).firstOrNull;
+        found = link != null;
+        if (link != null) await _editLink(context, link);
+    }
+    if (!found && context.mounted) {
+      _toast(context, 'This item is no longer available in this collection.');
     }
   }
 
@@ -3566,6 +3840,10 @@ class _VaultShellState extends State<VaultShell> {
                         ].join(' · '),
                         maxLines: 2,
                       ),
+                      onTap: () async {
+                        final error = await c.openSmartFolder(folder.id);
+                        if (error != null && context.mounted) _toast(context, error);
+                      },
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
