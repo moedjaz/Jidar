@@ -230,6 +230,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         key: const Key('passphrase-field'),
         controller: _passphrase,
         obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
         onChanged: (_) => setState(() {}),
         decoration: const InputDecoration(labelText: 'Passphrase'),
       ),
@@ -238,6 +242,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         key: const Key('confirm-field'),
         controller: _confirm,
         obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
         onSubmitted: (_) {
           if (!_creating) _createVault();
         },

@@ -239,11 +239,15 @@ class _VaultShellState extends State<VaultShell> {
             children: [
               Icon(Icons.folder_outlined, size: 18, color: theme.colorScheme.primary),
               const SizedBox(width: 8),
-              Text(
-                c.currentCollection == null
-                    ? 'Jidar'
-                    : c.collectionDisplayName(c.currentCollection!),
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              Flexible(
+                child: Text(
+                  c.currentCollection == null
+                      ? 'Jidar'
+                      : c.collectionDisplayName(c.currentCollection!),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),
@@ -769,139 +773,190 @@ class _VaultShellState extends State<VaultShell> {
       ('secret', 'Secrets'),
       ('link', 'Links'),
     ];
-    return Padding(
-      padding: const EdgeInsets.all(jidarPagePadding),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _PageHeader(
-            title: collection.name,
-            subtitle: 'Custom collection',
-            actions: [
-              CircleAvatar(
-                radius: 20,
-                backgroundColor: jidarColour(collection.colour),
-                child: Icon(
-                  jidarIcon(collection.icon),
-                  size: 19,
-                  color: onJidarColour(jidarColour(collection.colour)),
-                ),
-              ),
-            ],
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            jidarPagePadding,
+            jidarPagePadding,
+            jidarPagePadding,
+            0,
           ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                key: const Key('import-button'),
-                onPressed: () => _importFiles(context, _FileSectionKind.all),
-                icon: const Icon(Icons.upload_file),
-                label: const Text('Import files'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('new-note-button'),
-                onPressed: () => c.createNote(),
-                icon: const Icon(Icons.add),
-                label: const Text('New note'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('new-document-button'),
-                onPressed: () => _editDocument(context, null),
-                icon: const Icon(Icons.badge_outlined),
-                label: const Text('New ID / card'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('new-secret-button'),
-                onPressed: () => _editSecret(context, null),
-                icon: const Icon(Icons.key_outlined),
-                label: const Text('New secret'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('add-link-button'),
-                onPressed: () => _addLink(context),
-                icon: const Icon(Icons.add_link),
-                label: const Text('Add link'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final entry in typeFilters)
-                ChoiceChip(
-                  key: Key('collection-filter-${entry.$1.isEmpty ? 'all' : entry.$1}'),
-                  label: Text(entry.$2),
-                  selected: filter == entry.$1,
-                  onSelected: (_) => setState(() => _collectionTypeFilter = entry.$1),
-                ),
-            ],
-          ),
-          if (showFolders) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (c.folders.isNotEmpty) ...[
-                  ChoiceChip(
-                    label: const Text('All folders'),
-                    selected: activeFolder.isEmpty,
-                    onSelected: (_) => setState(() => _folderFilter = ''),
-                  ),
-                  for (final folder in c.folders)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ChoiceChip(
-                          label: Text(folder.name),
-                          selected: activeFolder == folder.id,
-                          onSelected: (_) => setState(() => _folderFilter = folder.id),
-                        ),
-                        PopupMenuButton<String>(
-                          key: Key('folder-menu-${folder.name}'),
-                          tooltip: 'Folder actions',
-                          icon: Icon(
-                            Icons.more_horiz,
-                            size: 18,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          onSelected: (action) => _folderAction(context, folder, action),
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'rename', child: Text('Rename')),
-                            PopupMenuItem(value: 'delete', child: Text('Delete')),
-                          ],
-                        ),
-                      ],
+                _PageHeader(
+                  title: collection.name,
+                  subtitle: 'Custom collection',
+                  actions: [
+                    CircleAvatar(
+                      radius: 20,
+                      backgroundColor: jidarColour(collection.colour),
+                      child: Icon(
+                        jidarIcon(collection.icon),
+                        size: 19,
+                        color: onJidarColour(jidarColour(collection.colour)),
+                      ),
                     ),
-                ],
-                ActionChip(
-                  avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
-                  label: const Text('New folder'),
-                  onPressed: () => _createFolder(context),
+                  ],
                 ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('import-button'),
+                      onPressed: () async {
+                        final before = c.files.length;
+                        await _importFiles(context, _FileSectionKind.all);
+                        if (mounted && c.files.length > before && _collectionTypeFilter.isNotEmpty) {
+                          setState(() => _collectionTypeFilter = '');
+                        }
+                      },
+                      icon: const Icon(Icons.upload_file),
+                      label: const Text('Import files'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('new-note-button'),
+                      onPressed: () async {
+                        final before = c.notes.length;
+                        final ok = await _guard(context, () => c.createNote());
+                        if (ok && mounted && c.notes.length > before && _collectionTypeFilter.isNotEmpty) {
+                          setState(() => _collectionTypeFilter = '');
+                        }
+                      },
+                      icon: const Icon(Icons.add),
+                      label: const Text('New note'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('new-document-button'),
+                      onPressed: () async {
+                        final before = c.documents.length;
+                        await _editDocument(context, null);
+                        if (mounted && c.documents.length > before && _collectionTypeFilter.isNotEmpty) {
+                          setState(() => _collectionTypeFilter = '');
+                        }
+                      },
+                      icon: const Icon(Icons.badge_outlined),
+                      label: const Text('New ID / card'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('new-secret-button'),
+                      onPressed: () async {
+                        final before = c.secrets.length;
+                        await _editSecret(context, null);
+                        if (mounted && c.secrets.length > before && _collectionTypeFilter.isNotEmpty) {
+                          setState(() => _collectionTypeFilter = '');
+                        }
+                      },
+                      icon: const Icon(Icons.key_outlined),
+                      label: const Text('New secret'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('add-link-button'),
+                      onPressed: () async {
+                        final before = c.links.length;
+                        await _addLink(context);
+                        if (mounted && c.links.length > before && _collectionTypeFilter.isNotEmpty) {
+                          setState(() => _collectionTypeFilter = '');
+                        }
+                      },
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('Add link'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final entry in typeFilters)
+                      ChoiceChip(
+                        key: Key('collection-filter-${entry.$1.isEmpty ? 'all' : entry.$1}'),
+                        label: Text(entry.$2),
+                        selected: filter == entry.$1,
+                        onSelected: (_) => setState(() => _collectionTypeFilter = entry.$1),
+                      ),
+                  ],
+                ),
+                if (showFolders) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (c.folders.isNotEmpty) ...[
+                        ChoiceChip(
+                          label: const Text('All folders'),
+                          selected: activeFolder.isEmpty,
+                          onSelected: (_) => setState(() => _folderFilter = ''),
+                        ),
+                        for (final folder in c.folders)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ChoiceChip(
+                                label: Text(folder.name),
+                                selected: activeFolder == folder.id,
+                                onSelected: (_) => setState(() => _folderFilter = folder.id),
+                              ),
+                              PopupMenuButton<String>(
+                                key: Key('folder-menu-${folder.name}'),
+                                tooltip: 'Folder actions',
+                                icon: Icon(
+                                  Icons.more_horiz,
+                                  size: 18,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                onSelected: (action) => _folderAction(context, folder, action),
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'rename', child: Text('Rename')),
+                                  PopupMenuItem(value: 'delete', child: Text('Delete')),
+                                ],
+                              ),
+                            ],
+                          ),
+                      ],
+                      ActionChip(
+                        avatar: const Icon(Icons.create_new_folder_outlined, size: 18),
+                        label: const Text('New folder'),
+                        onPressed: () => _createFolder(context),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: jidarSectionGap),
               ],
             ),
-          ],
-          const SizedBox(height: jidarSectionGap),
-          Expanded(
-            child: tiles.isEmpty
-                ? const _EmptyState(
-                    icon: Icons.folder_open_outlined,
-                    title: 'Nothing in this collection yet.',
-                    hint: 'Import files or add a note, ID, secret or link.',
-                  )
-                : ListView.separated(
-                    itemCount: tiles.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, i) => tiles[i],
-                  ),
           ),
-        ],
-      ),
+        ),
+        if (tiles.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: _EmptyState(
+              icon: Icons.folder_open_outlined,
+              title: 'Nothing in this collection yet.',
+              hint: 'Import files or add a note, ID, secret or link.',
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              jidarPagePadding,
+              0,
+              jidarPagePadding,
+              jidarPagePadding,
+            ),
+            sliver: SliverList.separated(
+              itemCount: tiles.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, i) => tiles[i],
+            ),
+          ),
+      ],
     );
   }
 
@@ -1323,7 +1378,20 @@ class _VaultShellState extends State<VaultShell> {
           child: Center(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(jidarRadiusSm),
-              child: Image.memory(bytes, fit: BoxFit.contain),
+              child: Image.memory(
+                bytes,
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) => Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Could not display this image.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         );
@@ -1438,7 +1506,20 @@ class _VaultShellState extends State<VaultShell> {
             ),
           );
         }
-        return Center(child: Image.memory(png, fit: BoxFit.contain));
+        return Center(
+          child: Image.memory(
+            png,
+            fit: BoxFit.contain,
+            errorBuilder: (context, error, stackTrace) => Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'Could not display this image.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+              ),
+            ),
+          ),
+        );
       },
     );
   }
@@ -2137,7 +2218,7 @@ class _VaultShellState extends State<VaultShell> {
     try {
       VaultDocument? target;
       if (existing == null) {
-        await c.createDocument(
+        target = await c.createDocument(
           category: category,
           title: titleCtrl.text.trim(),
           number: numberCtrl.text.trim(),
@@ -2147,7 +2228,6 @@ class _VaultShellState extends State<VaultShell> {
           customFields: cleanedFields,
           folderId: folderId,
         );
-        target = c.documents.where((d) => d.title == titleCtrl.text.trim()).lastOrNull;
         _clearDocumentSearch();
       } else {
         await c.updateDocument(
@@ -3083,6 +3163,10 @@ class _VaultShellState extends State<VaultShell> {
           controller: field,
           obscureText: true,
           autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
           onSubmitted: (_) => Navigator.of(context).pop(field.text),
           decoration: const InputDecoration(labelText: 'Vault passphrase'),
         ),
@@ -3219,6 +3303,10 @@ class _VaultShellState extends State<VaultShell> {
                     key: const Key('secret-value'),
                     controller: valueCtrl,
                     obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
                     decoration: const InputDecoration(labelText: 'Value (encrypted)'),
                   ),
                   const SizedBox(height: 8),
@@ -3642,11 +3730,19 @@ class _VaultShellState extends State<VaultShell> {
       color: theme.colorScheme.onSurface,
       fontWeight: FontWeight.w500,
     );
-    return Padding(
-      padding: const EdgeInsets.all(jidarPagePadding),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            jidarPagePadding,
+            jidarPagePadding,
+            jidarPagePadding,
+            0,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
           _PageHeader(
             title: 'Search',
             actions: [
@@ -3756,21 +3852,34 @@ class _VaultShellState extends State<VaultShell> {
             ],
           ),
           const SizedBox(height: jidarSectionGap),
-          Expanded(
-            child: c.globalHits.isEmpty
-                ? const _EmptyState(
-                    icon: Icons.manage_search_outlined,
-                    title: 'Start searching',
-                    hint: 'Search across every collection, or choose filters to browse.',
-                  )
-                : ListView.separated(
-                    itemCount: c.globalHits.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, i) => _hitTile(context, c.globalHits[i]),
-                  ),
+              ],
+            ),
           ),
-        ],
-      ),
+        ),
+        if (c.globalHits.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: _EmptyState(
+              icon: Icons.manage_search_outlined,
+              title: 'Start searching',
+              hint: 'Search across every collection, or choose filters to browse.',
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              jidarPagePadding,
+              0,
+              jidarPagePadding,
+              jidarPagePadding,
+            ),
+            sliver: SliverList.separated(
+              itemCount: c.globalHits.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, i) => _hitTile(context, c.globalHits[i]),
+            ),
+          ),
+      ],
     );
   }
 
@@ -4473,6 +4582,10 @@ class _VaultShellState extends State<VaultShell> {
                 obscureText: !recovery,
                 autofocus: true,
                 maxLines: recovery ? 3 : 1,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
                 decoration: InputDecoration(
                   labelText: recovery ? '24-word recovery phrase' : label,
                 ),
@@ -4589,122 +4702,216 @@ class _VaultShellState extends State<VaultShell> {
     final current = TextEditingController();
     final next = TextEditingController();
     final confirm = TextEditingController();
-    final ok = await showDialog<bool>(
+    String? validationError;
+    var saving = false;
+    await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(recovery ? 'Set a new passphrase' : 'Change passphrase'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (recovery)
-              TextField(
-                controller: current,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Recovery phrase'),
-              )
-            else
-              TextField(
-                controller: current,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Current passphrase'),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) {
+          void clearError() {
+            if (validationError != null) setState(() => validationError = null);
+          }
+
+          Future<void> submit() async {
+            if (saving) return;
+            if (current.text.trim().isEmpty) {
+              setState(() => validationError =
+                  recovery ? 'Enter your recovery phrase.' : 'Enter your current passphrase.');
+              return;
+            }
+            if (next.text.length < 8) {
+              setState(() =>
+                  validationError = 'New passphrase must be at least 8 characters.');
+              return;
+            }
+            if (next.text != confirm.text) {
+              setState(() => validationError = 'New passphrases must match.');
+              return;
+            }
+            setState(() {
+              saving = true;
+              validationError = null;
+            });
+            final done = recovery
+                ? await c.resetPassphraseWithRecovery(current.text, next.text)
+                : await c.changePassphrase(current.text, next.text);
+            if (!dialogContext.mounted) return;
+            if (done) {
+              Navigator.of(dialogContext).pop(true);
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Passphrase changed.')),
+                );
+              }
+            } else {
+              setState(() {
+                saving = false;
+                validationError = c.error ?? 'Could not change passphrase.';
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: Text(recovery ? 'Set a new passphrase' : 'Change passphrase'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (recovery)
+                  TextField(
+                    controller: current,
+                    maxLines: 3,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+                    onChanged: (_) => clearError(),
+                    decoration: const InputDecoration(labelText: 'Recovery phrase'),
+                  )
+                else
+                  TextField(
+                    controller: current,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+                    onChanged: (_) => clearError(),
+                    decoration: const InputDecoration(labelText: 'Current passphrase'),
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: next,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+                  onChanged: (_) => clearError(),
+                  decoration: const InputDecoration(labelText: 'New passphrase'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: confirm,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+                  onChanged: (_) => clearError(),
+                  onSubmitted: (_) => submit(),
+                  decoration: const InputDecoration(labelText: 'Confirm new passphrase'),
+                ),
+                if (validationError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      validationError!,
+                      key: const Key('passphrase-error'),
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
               ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: next,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'New passphrase'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: confirm,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Confirm new passphrase'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Change')),
-        ],
+              FilledButton(
+                key: const Key('passphrase-change-submit'),
+                onPressed: saving ? null : submit,
+                child: Text(saving ? 'Changing…' : 'Change'),
+              ),
+            ],
+          );
+        },
       ),
     );
-    if (ok != true) return;
-    if (next.text.length < 8 || next.text != confirm.text) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('New passphrases must match and be at least 8 characters.')),
-        );
-      }
-      return;
-    }
-    if (!recovery && current.text.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter your current passphrase.')),
-        );
-      }
-      return;
-    }
-    final done = recovery
-        ? await c.resetPassphraseWithRecovery(current.text, next.text)
-        : await c.changePassphrase(current.text, next.text);
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(done ? 'Passphrase changed.' : (c.error ?? 'Could not change passphrase.'))),
-      );
-    }
   }
 
   Future<void> _rotateRecovery(BuildContext context) async {
     final passphrase = TextEditingController();
-    final confirmed = await showDialog<bool>(
+    String? validationError;
+    var saving = false;
+    final phrase = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Replace recovery phrase?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'A new 24-word phrase replaces the current one. The old phrase stops working '
-              'immediately, so anything that only knows the old phrase will be locked out.',
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) {
+          Future<void> submit() async {
+            if (saving) return;
+            if (passphrase.text.isEmpty) {
+              setState(() => validationError = 'Enter your current passphrase.');
+              return;
+            }
+            setState(() {
+              saving = true;
+              validationError = null;
+            });
+            final result = await c.rotateRecoveryPhrase(passphrase.text);
+            if (!dialogContext.mounted) return;
+            if (result != null) {
+              Navigator.of(dialogContext).pop(result);
+            } else {
+              setState(() {
+                saving = false;
+                validationError = c.error ?? 'Could not replace the recovery phrase.';
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Replace recovery phrase?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'A new 24-word phrase replaces the current one. The old phrase stops working '
+                  'immediately, so anything that only knows the old phrase will be locked out.',
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('rotate-passphrase-field'),
+                  controller: passphrase,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+                  onChanged: (_) {
+                    if (validationError != null) setState(() => validationError = null);
+                  },
+                  onSubmitted: (_) => submit(),
+                  decoration: const InputDecoration(labelText: 'Current passphrase'),
+                ),
+                if (validationError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      validationError!,
+                      key: const Key('rotate-error'),
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+              ],
             ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('rotate-passphrase-field'),
-              controller: passphrase,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Current passphrase'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          FilledButton(
-            key: const Key('rotate-confirm'),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Replace phrase'),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const Key('rotate-confirm'),
+                onPressed: saving ? null : submit,
+                child: Text(saving ? 'Replacing…' : 'Replace phrase'),
+              ),
+            ],
+          );
+        },
       ),
     );
-    if (confirmed != true) return;
-    if (passphrase.text.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter your current passphrase.')),
-        );
-      }
-      return;
-    }
-    final phrase = await c.rotateRecoveryPhrase(passphrase.text);
-    if (!context.mounted) return;
-    if (phrase == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(c.error ?? 'Could not replace the recovery phrase.')),
-      );
-      return;
-    }
+    if (phrase == null || !context.mounted) return;
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -5661,30 +5868,49 @@ class _PageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.textTheme.headlineSmall),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle!,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: theme.textTheme.headlineSmall),
+        if (subtitle != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            subtitle!,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          for (final action in actions) action,
         ],
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (actions.isEmpty) return heading;
+          if (constraints.maxWidth < 560) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                heading,
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: actions,
+                ),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: heading),
+              for (final action in actions) action,
+            ],
+          );
+        },
       ),
     );
   }

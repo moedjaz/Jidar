@@ -4,6 +4,8 @@ import '../state/vault_controller.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
 
+const String unlockTagline = 'A quiet wall around what matters.';
+
 class UnlockScreen extends StatefulWidget {
   const UnlockScreen({super.key, required this.controller});
 
@@ -59,7 +61,9 @@ class _UnlockScreenState extends State<UnlockScreen> {
                       const Center(child: JidarBrandMark(size: 58)),
                       const SizedBox(height: 12),
                       const Center(child: JidarWordmark(fontSize: 28)),
-                      const SizedBox(height: 16),
+                      SizedBox(height: compact ? 12 : 16),
+                      const _UnlockTagline(),
+                      SizedBox(height: compact ? 14 : 18),
                       Text(
                         'Unlock your vault',
                         style: theme.textTheme.headlineSmall,
@@ -196,6 +200,72 @@ class _UnlockScreenState extends State<UnlockScreen> {
   }
 }
 
+class _UnlockTagline extends StatelessWidget {
+  const _UnlockTagline();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    return Column(
+      key: const Key('unlock-tagline'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _TaglineRule(color: accent.withValues(alpha: 0.38), fadingRight: true),
+            const SizedBox(width: 8),
+            Container(
+              width: 4,
+              height: 4,
+              decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 8),
+            _TaglineRule(color: accent.withValues(alpha: 0.38)),
+          ],
+        ),
+        const SizedBox(height: 7),
+        Text(
+          unlockTagline,
+          key: const Key('unlock-tagline-text'),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: accent,
+            fontSize: 13.5,
+            height: 1.3,
+            fontWeight: FontWeight.w500,
+            fontStyle: FontStyle.italic,
+            letterSpacing: 0.2,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TaglineRule extends StatelessWidget {
+  const _TaglineRule({required this.color, this.fadingRight = false});
+
+  final Color color;
+  final bool fadingRight;
+
+  @override
+  Widget build(BuildContext context) {
+    final clear = color.withValues(alpha: 0);
+    return Container(
+      width: 24,
+      height: 1,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(1),
+        gradient: LinearGradient(
+          colors: fadingRight ? [clear, color] : [color, clear],
+        ),
+      ),
+    );
+  }
+}
+
 class _UnlockField extends StatefulWidget {
   const _UnlockField({
     super.key,
@@ -275,6 +345,10 @@ class _UnlockFieldState extends State<_UnlockField> {
         obscureText: widget.obscureText,
         maxLines: widget.maxLines,
         autofocus: widget.autofocus,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
         onSubmitted: widget.onSubmitted,
         style: theme.textTheme.bodyLarge?.copyWith(
           fontWeight: FontWeight.w500,
