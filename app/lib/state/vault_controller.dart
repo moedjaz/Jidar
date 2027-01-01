@@ -52,10 +52,11 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     PlatformBridge.onEvent = _onNativeEvent;
     AndroidBridge.ensureInitialized();
     AndroidBridge.onSharedText = (text) {
-      if (_handle != null) {
-        _pendingSharedLink = text;
-        notifyListeners();
-      }
+      if (text.isEmpty) return;
+      // Keep a shared link received while the vault is locked so the shell can
+      // ask for confirmation as soon as the vault opens.
+      _pendingSharedLink = text;
+      notifyListeners();
     };
     AndroidBridge.onEvent = (event) {
       // Screen-off and leaving the app for another task always lock, even
@@ -1003,7 +1004,7 @@ _section = VaultSection.everything;
     return file;
   }
 
-  Future<void> createDocument({
+  Future<VaultDocument?> createDocument({
     required String category,
     required String title,
     required String number,
@@ -1015,8 +1016,8 @@ _section = VaultSection.everything;
   }) async {
     final handle = _handle;
     final collection = _current;
-    if (handle == null || collection == null) return;
-    await backend.createDocument(
+    if (handle == null || collection == null) return null;
+    final created = await backend.createDocument(
       handle,
       collection.id,
       folderId: folderId,
@@ -1030,6 +1031,7 @@ _section = VaultSection.everything;
     );
     await _loadCurrent();
     notifyListeners();
+    return created;
   }
 
   Future<void> updateDocument(
@@ -1418,6 +1420,7 @@ _section = VaultSection.everything;
     } catch (_) {
       bytes = null;
     }
+    if (_handle != handle) return null;
     _linkThumbnails[linkId] = bytes;
     return bytes;
   }
