@@ -23,6 +23,7 @@ import '../version.dart';
 import '../video_preview.dart';
 import '../widgets/brand.dart';
 import '../widgets/coffee_ambient.dart';
+import '../widgets/jidar_credit.dart';
 
 enum _FileSectionKind { all, documents, photos, videos }
 
@@ -397,6 +398,18 @@ class _VaultShellState extends State<VaultShell> {
                 Navigator.pop(sheetContext);
                 c.lock();
               },
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: JidarCredit(
+                  key: const Key('mobile-credit'),
+                  fontSize: 10.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
             ),
           ],
         ),
@@ -5640,6 +5653,18 @@ class _Sidebar extends StatelessWidget {
                               ),
                           ],
                         ),
+                      const SizedBox(height: 6),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: JidarCredit(
+                            key: const Key('sidebar-credit'),
+                            fontSize: 10.5,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
