@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
+import 'coffee_ambient.dart';
 
 /// Warm, layered backdrop used by the identity screens (unlock and onboarding).
+///
+/// The bottom layer is the cursor-reactive coffee fluid backdrop; soft static
+/// glows and the screen content sit above it.
 class JidarBackdrop extends StatelessWidget {
   const JidarBackdrop({super.key, required this.child});
 
@@ -11,14 +15,8 @@ class JidarBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = JidarTokens.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [tokens.unlockGradientTop, tokens.unlockGradientBottom],
-        ),
-      ),
+    return CoffeeAmbientBackdrop(
+      richness: CoffeeAmbientRichness.full,
       child: Stack(
         fit: StackFit.expand,
         children: [

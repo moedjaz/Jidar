@@ -11,10 +11,12 @@ import 'screens/unlock_screen.dart';
 import 'screens/vault_shell.dart';
 import 'state/vault_controller.dart';
 import 'theme.dart';
+import 'widgets/coffee_ambient.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
+  await CoffeeAmbientBackdrop.preload();
   final support = await getApplicationSupportDirectory();
   final vaultPath = '${support.path}${Platform.pathSeparator}vault';
   final appearance = FileAppearanceStore('${support.path}${Platform.pathSeparator}appearance');

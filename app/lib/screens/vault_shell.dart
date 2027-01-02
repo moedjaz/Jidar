@@ -22,6 +22,7 @@ import '../theme.dart';
 import '../version.dart';
 import '../video_preview.dart';
 import '../widgets/brand.dart';
+import '../widgets/coffee_ambient.dart';
 
 enum _FileSectionKind { all, documents, photos, videos }
 
@@ -208,7 +209,12 @@ class _VaultShellState extends State<VaultShell> {
                     body: Row(
                       children: [
                         _Sidebar(controller: c, onLock: () => c.lock()),
-                        Expanded(child: body),
+                        Expanded(
+                          child: CoffeeAmbientBackdrop(
+                            richness: CoffeeAmbientRichness.subtle,
+                            child: body,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -6134,7 +6140,7 @@ class _EmptyState extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = JidarTokens.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
-    return Center(
+    final content = Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -6167,6 +6173,11 @@ class _EmptyState extends StatelessWidget {
           ],
         ),
       ),
+    );
+    if (CoffeeAmbientBackdrop.isProvided(context)) return content;
+    return CoffeeAmbientBackdrop(
+      richness: CoffeeAmbientRichness.subtle,
+      child: content,
     );
   }
 }
