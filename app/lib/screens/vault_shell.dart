@@ -15,10 +15,12 @@ import '../file_kinds.dart';
 import '../file_thumbnails.dart';
 import '../models.dart';
 import '../platform/platform_bridge.dart';
+import '../platform/android_bridge.dart';
 import '../previews.dart';
 import '../state/vault_controller.dart';
 import '../theme.dart';
 import '../version.dart';
+import '../video_preview.dart';
 import '../widgets/brand.dart';
 
 enum _FileSectionKind { all, documents, photos, videos }
@@ -1293,80 +1295,90 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _previewFile(BuildContext context, VaultFile file) async {
+    final kind = previewKindFor(file.name, file.mimeType);
+    if (kind == PreviewKind.video) {
+      await _showPreviewDialog(context, file, (_) => VaultVideoPreview(controller: c, file: file));
+      return;
+    }
     try {
       final bytes = await c.readFile(file.id);
       if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) {
-          final theme = Theme.of(context);
-          final tokens = JidarTokens.of(context);
-          return Dialog(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760, maxHeight: 660),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-                    child: Row(
-                      children: [
-                        _IconBadge(icon: _iconFor(file)),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                file.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${formatBytes(file.sizeBytes)} · ${_dateLabel(file.updatedAt)}',
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close preview',
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Divider(height: 1, color: tokens.cardBorder),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(jidarRadiusMd),
-                          border: Border.all(color: theme.colorScheme.outlineVariant),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(jidarRadiusMd),
-                          child: _previewBody(context, file, bytes),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      );
+      await _showPreviewDialog(context, file, (dialogContext) => _previewBody(dialogContext, file, bytes));
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Preview failed: ${c.friendlyError(e)}')));
       }
     }
+  }
+
+  Future<void> _showPreviewDialog(BuildContext context, VaultFile file, WidgetBuilder bodyBuilder) async {
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) {
+        final theme = Theme.of(context);
+        final tokens = JidarTokens.of(context);
+        return Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760, maxHeight: 660),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                  child: Row(
+                    children: [
+                      _IconBadge(icon: _iconFor(file)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              file.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${formatBytes(file.sizeBytes)} · ${_dateLabel(file.updatedAt)}',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close preview',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: tokens.cardBorder),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(jidarRadiusMd),
+                        border: Border.all(color: theme.colorScheme.outlineVariant),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(jidarRadiusMd),
+                        child: Builder(builder: bodyBuilder),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Widget _previewBody(BuildContext context, VaultFile file, Uint8List bytes) {
@@ -1400,6 +1412,8 @@ class _VaultShellState extends State<VaultShell> {
         );
       case PreviewKind.heic:
         return _heicPreview(bytes);
+      case PreviewKind.video:
+        return _noPreview(bytes);
       case PreviewKind.pdf:
         return PdfViewer.data(
           bytes,
@@ -2510,16 +2524,29 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _openLink(BuildContext context, VaultLink link) async {
+    final uri = Uri.tryParse(link.url.trim());
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https') || uri.host.isEmpty) {
+      if (context.mounted) _toast(context, 'This link is not an http or https web address.');
+      return;
+    }
+    var opened = false;
     try {
-      final opened = await launchUrl(Uri.parse(link.url), mode: LaunchMode.externalApplication);
-      if (!opened) throw Exception('no handler');
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      try {
-        await c.copyToClipboard(link.url);
-        if (context.mounted) _toast(context, 'Could not open the browser — link copied instead.');
-      } catch (_) {
-        if (context.mounted) _toast(context, 'Could not open the link.');
-      }
+      opened = false;
+    }
+    if (!opened && Platform.isWindows) {
+      opened = await PlatformBridge.openExternalUrl(uri.toString());
+    }
+    if (!opened && Platform.isAndroid) {
+      opened = await AndroidBridge.openExternalUrl(uri.toString());
+    }
+    if (opened) return;
+    try {
+      await c.copyToClipboard(link.url);
+      if (context.mounted) _toast(context, 'Could not open the browser — link copied instead.');
+    } catch (_) {
+      if (context.mounted) _toast(context, 'Could not open the link.');
     }
   }
 

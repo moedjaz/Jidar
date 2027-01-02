@@ -417,6 +417,33 @@ class FakeVaultBackend implements VaultBackend {
     return Uint8List.sublistView(data, offset, end);
   }
 
+  final List<String> startedStreamIds = [];
+  final List<String> stoppedStreamIds = [];
+  VaultVideoStream? lastStartedStream;
+
+  @override
+  Future<VaultVideoStream> startVideoStream(int handle, String fileId) async {
+    final vault = _vault(handle);
+    final file = _files[vault]!.where((f) => f.id == fileId).firstOrNull;
+    if (file == null) throw StateError('file not found');
+    final id = 'stream-${startedStreamIds.length + 1}';
+    final ext = file.name.contains('.') ? file.name.split('.').last : 'bin';
+    final stream = VaultVideoStream(
+      id: id,
+      url: 'http://127.0.0.1:9/cap-$id/stream.$ext',
+      mimeType: file.mimeType.isEmpty ? 'video/mp4' : file.mimeType,
+      sizeBytes: file.sizeBytes,
+    );
+    startedStreamIds.add(id);
+    lastStartedStream = stream;
+    return stream;
+  }
+
+  @override
+  Future<void> stopVideoStream(String streamId) async {
+    stoppedStreamIds.add(streamId);
+  }
+
   @override
   Future<void> renameFile(int handle, String fileId, String name) async {
     final list = _files[_vault(handle)]!;

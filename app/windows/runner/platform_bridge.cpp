@@ -15,6 +15,7 @@
 
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <bcrypt.h>
 #include <fstream>
 #include <memory>
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "resource.h"
+#include "video_media.h"
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
@@ -35,6 +37,7 @@ namespace WSCrypto = winrt::Windows::Security::Cryptography;
 
 constexpr UINT kTrayMessage = WM_APP + 42;
 constexpr UINT kCompleteMessage = WM_APP + 41;
+constexpr UINT_PTR kVideoTimerId = 0x4A56;
 constexpr wchar_t kHelloFile[] = L"winhello.dat";
 constexpr size_t kMaxVaultPathLength = 1024;
 constexpr size_t kMaxImageInputBytes = 64 * 1024 * 1024;
@@ -42,6 +45,7 @@ constexpr UINT kMaxImageDimension = 8192;
 constexpr int kMaxConcurrentWorkers = 4;
 
 std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> g_channel;
+std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> g_video_channel;
 std::atomic<HWND> g_window{nullptr};
 bool g_tray_added = false;
 bool g_tray_enabled = false;
@@ -118,6 +122,32 @@ bool GetBool(const flutter::EncodableMap& args, const char* key) {
   if (it == args.end()) return false;
   if (auto* value = std::get_if<bool>(&it->second)) return *value;
   return false;
+}
+
+int64_t GetInt(const flutter::EncodableMap& args, const char* key) {
+  auto it = args.find(flutter::EncodableValue(std::string(key)));
+  if (it == args.end()) return 0;
+  if (auto* value = std::get_if<int32_t>(&it->second)) return *value;
+  if (auto* value = std::get_if<int64_t>(&it->second)) return *value;
+  if (auto* value = std::get_if<double>(&it->second)) return static_cast<int64_t>(*value);
+  return 0;
+}
+
+bool IsHttpUrl(const std::string& url) {
+  if (url.empty() || url.size() > 4096) return false;
+  for (unsigned char c : url) {
+    if (c < 0x20 || c == 0x7F) return false;
+  }
+  std::string lower = url;
+  for (char& c : lower) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+  return lower.rfind("https://", 0) == 0 || lower.rfind("http://", 0) == 0;
+}
+
+bool OpenWithShell(const std::wstring& target) {
+  if (target.empty()) return false;
+  HINSTANCE result =
+      ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(result) > 32;
 }
 
 /// Decodes an image (for example HEIC/HEIF when the Windows HEIF extensions are
@@ -509,12 +539,38 @@ void DecodeImageWorker(
   }
 }
 
+void ExtractVideoThumbnailWorker(
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
+    std::vector<uint8_t> bytes) {
+  WorkerSlot slot;
+  if (!AdmitWorker(&result, &slot)) return;
+  std::vector<uint8_t> png;
+  try {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+  } catch (...) {
+  }
+  try {
+    png = video_media::ExtractVideoThumbnailPng(bytes);
+  } catch (...) {
+    png.clear();
+  }
+  Zeroize(&bytes);
+  if (png.empty()) {
+    PostCompletion(std::move(result),
+                   std::make_unique<flutter::EncodableValue>(), "");
+  } else {
+    PostCompletion(std::move(result),
+                   std::make_unique<flutter::EncodableValue>(png), "");
+  }
+}
+
 }  // namespace
 
 namespace platform_bridge {
 
 void Register(flutter::FlutterEngine* engine, HWND window) {
   g_window = window;
+  video_media::EnsureMediaFoundation();
   // Screen-capture protection is on from window creation, before any recovery
   // phrase or vault content can be shown. The user can turn it off in Settings.
   SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE);
@@ -586,6 +642,35 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
             GetBytes(map, "bytes", &bytes);
             std::thread(DecodeImageWorker, std::move(result), std::move(bytes))
                 .detach();
+          } else if (method == "extractVideoThumbnail") {
+            std::vector<uint8_t> bytes;
+            GetBytes(map, "bytes", &bytes);
+            std::thread(ExtractVideoThumbnailWorker, std::move(result),
+                        std::move(bytes))
+                .detach();
+          } else if (method == "openExternalUrl") {
+            const std::string url = GetString(map, "url");
+            if (!IsHttpUrl(url)) {
+              result->Error("invalid_arguments", "Only http and https links can be opened");
+              return;
+            }
+            const bool ok = OpenWithShell(Utf8ToWide(url));
+            result->Success(flutter::EncodableValue(ok));
+          } else if (method == "openFile") {
+            const std::string path = GetString(map, "path");
+            if (!ValidVaultPath(path)) {
+              result->Error("invalid_arguments", "Invalid file path");
+              return;
+            }
+            const std::wstring wide = Utf8ToWide(path);
+            const DWORD attrs = GetFileAttributesW(wide.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES ||
+                (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+              result->Error("invalid_arguments", "File not found");
+              return;
+            }
+            const bool ok = OpenWithShell(wide);
+            result->Success(flutter::EncodableValue(ok));
           } else if (method == "setCaptureProtection") {
             bool enabled = GetBool(map, "enabled");
             BOOL ok = SetWindowDisplayAffinity(
@@ -610,12 +695,98 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
         }
       });
 
+  g_video_channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      engine->messenger(), "jidar/video",
+      &flutter::StandardMethodCodec::GetInstance());
+  g_video_channel->SetMethodCallHandler(
+      [](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+        const flutter::EncodableMap empty;
+        const auto& map = args ? *args : empty;
+        const std::string method = call.method_name();
+        try {
+          if (method == "videoOpen") {
+            std::string error;
+            if (!video_media::Open(g_window.load(), GetString(map, "url"), &error)) {
+              result->Error("video_open_failed",
+                            error.empty() ? "Could not open the video" : error);
+              return;
+            }
+            if (HWND window = g_window.load()) {
+              SetTimer(window, kVideoTimerId, 40, nullptr);
+            }
+            result->Success();
+          } else if (method == "videoSetRect") {
+            video_media::SetRect(static_cast<int>(GetInt(map, "left")),
+                                 static_cast<int>(GetInt(map, "top")),
+                                 static_cast<int>(GetInt(map, "width")),
+                                 static_cast<int>(GetInt(map, "height")));
+            result->Success();
+          } else if (method == "videoPlay") {
+            std::string error;
+            if (!video_media::Play(&error)) {
+              result->Error("video_error", error);
+            } else {
+              result->Success();
+            }
+          } else if (method == "videoPause") {
+            std::string error;
+            if (!video_media::Pause(&error)) {
+              result->Error("video_error", error);
+            } else {
+              result->Success();
+            }
+          } else if (method == "videoSeek") {
+            std::string error;
+            if (!video_media::Seek(GetInt(map, "positionMs"), &error)) {
+              result->Error("video_error", error);
+            } else {
+              result->Success();
+            }
+          } else if (method == "videoStop") {
+            video_media::Stop();
+            if (HWND window = g_window.load()) {
+              KillTimer(window, kVideoTimerId);
+            }
+            result->Success();
+          } else {
+            result->NotImplemented();
+          }
+        } catch (...) {
+          result->Error("bridge_error", "Video bridge call failed");
+        }
+      });
+  video_media::SetEventSink(
+      [](const std::string& state, int64_t position_ms, int64_t duration_ms,
+         const std::string& error) {
+        if (!g_video_channel) return;
+        flutter::EncodableMap event;
+        event[flutter::EncodableValue("state")] = flutter::EncodableValue(state);
+        event[flutter::EncodableValue("positionMs")] =
+            flutter::EncodableValue(position_ms);
+        event[flutter::EncodableValue("durationMs")] =
+            flutter::EncodableValue(duration_ms);
+        event[flutter::EncodableValue("error")] = flutter::EncodableValue(error);
+        g_video_channel->InvokeMethod(
+            "videoEvent",
+            std::make_unique<flutter::EncodableValue>(event));
+      });
+
   WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
 }
 
 bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
                    LRESULT* result) {
   switch (message) {
+    case WM_TIMER: {
+      if (wparam == kVideoTimerId) {
+        video_media::Pump();
+        *result = 0;
+        return true;
+      }
+      return false;
+    }
     case kCompleteMessage: {
       std::unique_ptr<Completion> completion(
           reinterpret_cast<Completion*>(lparam));
@@ -640,6 +811,8 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
     }
     case WM_WTSSESSION_CHANGE: {
       if (wparam == WTS_SESSION_LOCK) {
+        video_media::Stop();
+        KillTimer(window, kVideoTimerId);
         SendEvent("sessionLocked");
       } else if (wparam == WTS_SESSION_UNLOCK) {
         SendEvent("sessionUnlocked");
@@ -656,6 +829,8 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
     }
     case WM_CLOSE: {
       if (g_tray_enabled) {
+        video_media::Stop();
+        KillTimer(window, kVideoTimerId);
         ShowWindow(window, SW_HIDE);
         // Hiding to the tray locks the vault rather than leaving it open.
         SendEvent("trayHidden");
@@ -665,6 +840,8 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
       return false;
     }
     case WM_DESTROY: {
+      video_media::Stop();
+      KillTimer(window, kVideoTimerId);
       RemoveTrayIcon();
       WTSUnRegisterSessionNotification(window);
       return false;
@@ -675,10 +852,14 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
 }
 
 void Shutdown() {
-  RemoveTrayIcon();
+  video_media::Stop();
+  video_media::Shutdown();
   if (g_window) {
+    KillTimer(g_window, kVideoTimerId);
     WTSUnRegisterSessionNotification(g_window);
   }
+  RemoveTrayIcon();
+  g_video_channel.reset();
   g_channel.reset();
   g_window = nullptr;
 }

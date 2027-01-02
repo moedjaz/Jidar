@@ -112,6 +112,31 @@ class AndroidBridge {
     } catch (_) {}
   }
 
+  /// Hands an http/https URL to the system browser.
+  static Future<bool> openExternalUrl(String url) async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openExternalUrl', {'url': url}).timeout(_timeout) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens one of Jidar's decrypted playback temp files with the default app.
+  static Future<bool> openFile(String path, String mimeType) async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openFile', {
+            'path': path,
+            'mimeType': mimeType,
+          }).timeout(_timeout) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Returns and clears a link shared to Jidar through the Android share sheet.
   static Future<String?> takeSharedText() async {
     if (!supported) return null;

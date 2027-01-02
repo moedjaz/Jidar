@@ -194,6 +194,20 @@ class RustVaultBackend implements VaultBackend {
       );
 
   @override
+  Future<VaultVideoStream> startVideoStream(int handle, String fileId) async {
+    final stream = await rust.startVideoStream(handle: _h(handle), fileId: fileId);
+    return VaultVideoStream(
+      id: stream.id,
+      url: stream.url,
+      mimeType: stream.mimeType,
+      sizeBytes: stream.sizeBytes,
+    );
+  }
+
+  @override
+  Future<void> stopVideoStream(String streamId) => rust.stopVideoStream(id: streamId);
+
+  @override
   Future<Uint8List?> readFileThumbnail(int handle, String fileId) =>
       rust.readFileThumbnail(handle: _h(handle), fileId: fileId);
 

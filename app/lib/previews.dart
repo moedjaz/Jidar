@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'file_kinds.dart';
 import 'theme.dart';
 
 /// Offline preview formats. Everything here renders locally with bundled code —
@@ -11,6 +12,7 @@ import 'theme.dart';
 enum PreviewKind {
   image,
   heic,
+  video,
   pdf,
   text,
   markdown,
@@ -26,6 +28,9 @@ PreviewKind previewKindFor(String name, String mimeType) {
   final lower = name.toLowerCase();
   if (lower == '.env') return PreviewKind.text;
   final ext = lower.contains('.') ? lower.split('.').last : '';
+  if (videoExtensions.contains(ext) || mimeType.toLowerCase().startsWith('video/')) {
+    return PreviewKind.video;
+  }
   switch (ext) {
     case 'png':
     case 'jpg':
