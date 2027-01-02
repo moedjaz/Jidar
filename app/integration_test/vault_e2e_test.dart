@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:jidar/collection_seeds.dart';
@@ -803,6 +803,41 @@ void main() {
       }
     }
     expect(advanced, isTrue, reason: 'native playback should advance the position');
+
+    // The picture renders into a Flutter texture inside the dialog: the native
+    // frame is non-black and the composited window shows those pixels where the
+    // dialog placed the video surface.
+    final surface = find.byKey(const Key('video-surface'));
+    expect(surface, findsOneWidget);
+    final surfaceRect = tester.getRect(surface);
+    final paneRect = tester.getRect(find.byKey(const Key('video-preview-pane')));
+    expect(surfaceRect.width, greaterThan(80));
+    expect(surfaceRect.height, greaterThan(60));
+    expect(paneRect.contains(surfaceRect.center), isTrue);
+
+    Map<Object?, Object?>? diagnostics;
+    await PlatformBridge.setCaptureProtection(false);
+    try {
+      diagnostics = await const MethodChannel('jidar/video')
+          .invokeMethod<Map<Object?, Object?>>('videoDiagnostics');
+    } finally {
+      await PlatformBridge.setCaptureProtection(true);
+    }
+    expect(diagnostics, isNotNull);
+    final diag = diagnostics!;
+    expect(diag['hasFrame'], isTrue);
+    expect(diag['frameWidth'], greaterThan(0));
+    expect(diag['frameHeight'], greaterThan(0));
+    expect((diag['frameNonBlackRatio'] as num).toDouble(), greaterThan(0.1));
+    expect(diag['frameDistinctColors'], greaterThanOrEqualTo(3));
+    expect(diag['surfaceRectValid'], isTrue);
+    expect(diag['surfaceWidth'], greaterThan(80));
+    expect(diag['surfaceHeight'], greaterThan(60));
+    expect(diag['captureProtected'], isFalse);
+    expect(diag['captured'], isTrue);
+    expect((diag['capturedNonBlackRatio'] as num).toDouble(), greaterThan(0.05));
+    expect(diag['capturedDistinctColors'], greaterThanOrEqualTo(3));
+    expect((diag['aspectRatio'] as num).toDouble(), closeTo(4 / 3, 0.01));
 
     await tester.tap(find.byTooltip('Close preview'));
     await pumpUntilGone(tester, find.byKey(const Key('video-preview-pane')));
