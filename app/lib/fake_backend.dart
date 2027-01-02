@@ -48,6 +48,7 @@ class FakeVaultBackend implements VaultBackend {
     _documents.remove(path);
     _documentFiles.remove(path);
     _links.remove(path);
+    _reminders.remove(path);
     _smartFolders.remove(path);
     _biometricSecrets.remove(path);
     final phrase = 'abandon ability able about above absent absorb abstract absurd academy access accident '
@@ -211,6 +212,7 @@ class FakeVaultBackend implements VaultBackend {
     _secrets[vault]?.removeWhere((s) => s.collectionId == id);
     _documents[vault]?.removeWhere((d) => d.collectionId == id);
     _links[vault]?.removeWhere((l) => l.collectionId == id);
+    _reminders[vault]?.removeWhere((r) => r.collectionId == id);
     _smartFolders[vault]?.removeWhere((f) => f.collectionId == id);
   }
 
@@ -484,9 +486,12 @@ class FakeVaultBackend implements VaultBackend {
     );
   }
 
+  final Map<String, Uint8List> exportedFiles = {};
+
   @override
   Future<void> exportFile(int handle, String fileId, String destination) async {
-    await readFile(handle, fileId);
+    final data = await readFile(handle, fileId);
+    exportedFiles[destination] = Uint8List.fromList(data);
   }
 
   @override
@@ -1749,6 +1754,154 @@ class FakeVaultBackend implements VaultBackend {
       favouritesOnly: folder.favouritesOnly,
       handle: handle,
     );
+  }
+
+  static final Map<String, List<VaultReminder>> _reminders = {};
+  static int _reminderSeq = 1;
+
+  (String, String) _normaliseReminderText(
+    String vault,
+    String collectionId,
+    String title,
+    String note,
+    int remindAt,
+    String itemType,
+    String itemId,
+  ) {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) throw StateError('reminder title is required');
+    if (cleanTitle.length > 200) throw StateError('reminder title is too long');
+    final cleanNote = note.trim();
+    if (cleanNote.length > 5000) throw StateError('reminder note is too long');
+    if (remindAt <= 0) throw StateError('reminder time is required');
+    if (itemType.isNotEmpty) {
+      if (!const ['file', 'note', 'document', 'secret', 'link'].contains(itemType)) {
+        throw StateError('reminder link item type is not supported');
+      }
+      if (itemId.isEmpty) throw StateError('reminder link item is missing');
+      if (_collectionOfItem(vault, itemType, itemId) != collectionId) {
+        throw StateError('reminder link item is not in this collection');
+      }
+    }
+    return (cleanTitle, cleanNote);
+  }
+
+  List<VaultReminder> _sortedReminders(String vault, String collectionId) {
+    final list = (_reminders[vault] ?? const <VaultReminder>[])
+        .where((r) => r.collectionId == collectionId)
+        .toList();
+    list.sort((a, b) {
+      if (a.done != b.done) return a.done ? 1 : -1;
+      final byTime = a.remindAt.compareTo(b.remindAt);
+      if (byTime != 0) return byTime;
+      return a.createdAt.compareTo(b.createdAt);
+    });
+    return list;
+  }
+
+  @override
+  Future<List<VaultReminder>> listReminders(int handle, String collectionId) async {
+    final vault = _vault(handle);
+    return List<VaultReminder>.from(_sortedReminders(vault, collectionId));
+  }
+
+  @override
+  Future<VaultReminder> createReminder(
+    int handle,
+    String collectionId, {
+    required String title,
+    required String note,
+    required int remindAt,
+    required String itemType,
+    required String itemId,
+  }) async {
+    final vault = _vault(handle);
+    final clean = _normaliseReminderText(vault, collectionId, title, note, remindAt, itemType, itemId);
+    final now = _now();
+    final reminder = VaultReminder(
+      id: 'rem${_reminderSeq++}',
+      collectionId: collectionId,
+      title: clean.$1,
+      note: clean.$2,
+      remindAt: remindAt,
+      itemType: itemType,
+      itemId: itemId,
+      done: false,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _reminders.putIfAbsent(vault, () => []).add(reminder);
+    return reminder;
+  }
+
+  @override
+  Future<VaultReminder> updateReminder(
+    int handle,
+    String reminderId, {
+    required String title,
+    required String note,
+    required int remindAt,
+    required String itemType,
+    required String itemId,
+    required bool done,
+  }) async {
+    final vault = _vault(handle);
+    final list = _reminders[vault] ?? <VaultReminder>[];
+    final i = list.indexWhere((r) => r.id == reminderId);
+    if (i < 0) throw StateError('not found');
+    final existing = list[i];
+    final clean = _normaliseReminderText(
+      vault,
+      existing.collectionId,
+      title,
+      note,
+      remindAt,
+      itemType,
+      itemId,
+    );
+    final updated = VaultReminder(
+      id: existing.id,
+      collectionId: existing.collectionId,
+      title: clean.$1,
+      note: clean.$2,
+      remindAt: remindAt,
+      itemType: itemType,
+      itemId: itemId,
+      done: done,
+      createdAt: existing.createdAt,
+      updatedAt: _now(),
+    );
+    list[i] = updated;
+    return updated;
+  }
+
+  @override
+  Future<VaultReminder> setReminderDone(int handle, String reminderId, bool done) async {
+    final vault = _vault(handle);
+    final list = _reminders[vault] ?? <VaultReminder>[];
+    final i = list.indexWhere((r) => r.id == reminderId);
+    if (i < 0) throw StateError('not found');
+    final existing = list[i];
+    final updated = VaultReminder(
+      id: existing.id,
+      collectionId: existing.collectionId,
+      title: existing.title,
+      note: existing.note,
+      remindAt: existing.remindAt,
+      itemType: existing.itemType,
+      itemId: existing.itemId,
+      done: done,
+      createdAt: existing.createdAt,
+      updatedAt: _now(),
+    );
+    list[i] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteReminder(int handle, String reminderId) async {
+    final vault = _vault(handle);
+    _reminders[vault]?.removeWhere((r) => r.id == reminderId);
   }
 
   static final Map<String, List<int>> _biometricSecrets = {};

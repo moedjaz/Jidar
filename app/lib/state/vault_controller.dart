@@ -97,6 +97,8 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   List<VaultDocument> _documents = [];
   List<VaultDocument> _deletedDocuments = [];
   List<ExpiringItem> _expiringItems = [];
+  List<VaultReminder> _reminders = [];
+  final Set<String> _notifiedReminderIds = {};
   List<VaultLink> _links = [];
   List<VaultLink> _deletedLinks = [];
   bool _fetchLinkMetadata = true;
@@ -183,6 +185,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   List<VaultDocument> get documents => _documents;
   List<VaultDocument> get deletedDocuments => _deletedDocuments;
   List<ExpiringItem> get expiringItems => _expiringItems;
+  List<VaultReminder> get reminders => _reminders;
   List<VaultLink> get links => _links;
   List<VaultLink> get deletedLinks => _deletedLinks;
   bool get fetchLinkMetadata => _fetchLinkMetadata;
@@ -467,6 +470,8 @@ _section = VaultSection.everything;
     _documents = [];
     _deletedDocuments = [];
     _expiringItems = [];
+    _reminders = [];
+    _notifiedReminderIds.clear();
     _links = [];
     _deletedLinks = [];
     _linkThumbnails.clear();
@@ -575,6 +580,7 @@ _section = VaultSection.everything;
       _documents = [];
       _deletedDocuments = [];
       _expiringItems = [];
+      _reminders = [];
       _links = [];
       _deletedLinks = [];
       _linkThumbnails.clear();
@@ -606,6 +612,7 @@ _section = VaultSection.everything;
           .listDocuments(handle, collection.id, includeDeleted: true)
           .then((all) => all.where((d) => d.isDeleted).toList());
       final expiringItems = await backend.expiringItems(handle, collection.id, 30);
+      final reminders = await backend.listReminders(handle, collection.id);
       final links = await backend.listLinks(handle, collection.id);
       final deletedLinks = await backend
           .listLinks(handle, collection.id, includeDeleted: true)
@@ -646,6 +653,7 @@ _section = VaultSection.everything;
       _documents = documents;
       _deletedDocuments = deletedDocuments;
       _expiringItems = expiringItems;
+      _reminders = reminders;
       _links = links;
       _deletedLinks = deletedLinks;
       _linkThumbnails.removeWhere((id, _) => !links.any((l) => l.id == id && l.hasThumbnail));
@@ -664,6 +672,7 @@ _section = VaultSection.everything;
       await PlatformBridge.setCaptureProtection(_hideFromCapture);
       await PlatformBridge.setTrayEnabled(_trayEnabled);
       await _maybeNotifyExpiry();
+      await _maybeNotifyDueReminders();
     } catch (e) {
       if (_handle != handle ||
           _current?.id != collection.id ||
@@ -797,6 +806,89 @@ _section = VaultSection.everything;
     } else {
       await PlatformBridge.showToast('Jidar — expiring soon', body);
     }
+  }
+
+  Future<void> _maybeNotifyDueReminders() async {
+    if (_handle == null) return;
+    if (!PlatformBridge.supported && !AndroidBridge.supported) return;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final due = _reminders
+        .where((r) => !r.done && r.remindAt > 0 && r.remindAt <= now)
+        .where((r) => !_notifiedReminderIds.contains(r.id))
+        .toList();
+    if (due.isEmpty) return;
+    _notifiedReminderIds.addAll(due.map((r) => r.id));
+    // Titles stay out of notifications unless the user opts in, matching the
+    // expiry reminder privacy rule.
+    final body = _notificationTitles && due.length == 1
+        ? '“${due.first.title}” is due.'
+        : due.length == 1
+            ? 'You have a reminder due.'
+            : '${due.length} reminders are due.';
+    if (Platform.isAndroid) {
+      await AndroidBridge.notify('Jidar — reminder', body);
+    } else {
+      await PlatformBridge.showToast('Jidar — reminder', body);
+    }
+  }
+
+  Future<VaultReminder?> createReminder({
+    required String title,
+    String note = '',
+    required int remindAt,
+    String itemType = '',
+    String itemId = '',
+  }) async {
+    final handle = _handle;
+    final collection = _current;
+    if (handle == null || collection == null) return null;
+    final created = await backend.createReminder(
+      handle,
+      collection.id,
+      title: title,
+      note: note,
+      remindAt: remindAt,
+      itemType: itemType,
+      itemId: itemId,
+    );
+    await _loadCurrent();
+    notifyListeners();
+    return created;
+  }
+
+  Future<void> updateReminder(
+    String reminderId, {
+    required String title,
+    required String note,
+    required int remindAt,
+    required String itemType,
+    required String itemId,
+    required bool done,
+  }) async {
+    await backend.updateReminder(
+      _requiredHandle(),
+      reminderId,
+      title: title,
+      note: note,
+      remindAt: remindAt,
+      itemType: itemType,
+      itemId: itemId,
+      done: done,
+    );
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> setReminderDone(String reminderId, bool done) async {
+    await backend.setReminderDone(_requiredHandle(), reminderId, done);
+    await _loadCurrent();
+    notifyListeners();
+  }
+
+  Future<void> deleteReminder(String reminderId) async {
+    await backend.deleteReminder(_requiredHandle(), reminderId);
+    await _loadCurrent();
+    notifyListeners();
   }
 
   /// Enrols Windows Hello: creates the credential and stores the gated secret.
@@ -1817,6 +1909,21 @@ _section = VaultSection.everything;
     }
     if (text.contains('invalid URL') || text.contains('Invalid URL')) {
       return 'That does not look like a valid link.';
+    }
+    if (text.contains('reminder title is required')) {
+      return 'Give the reminder a title.';
+    }
+    if (text.contains('reminder title is too long')) {
+      return 'Keep the reminder title under 200 characters.';
+    }
+    if (text.contains('reminder note is too long')) {
+      return 'Keep the reminder note under 5000 characters.';
+    }
+    if (text.contains('reminder time is required')) {
+      return 'Choose a date and time for the reminder.';
+    }
+    if (text.contains('reminder link item') || text.contains('reminder link needs')) {
+      return 'The linked item is not available in this collection.';
     }
     return text
         .replaceFirst('StateError: ', '')

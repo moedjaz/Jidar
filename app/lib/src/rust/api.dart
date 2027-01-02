@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `close_sessions_for_vault`, `err`, `fields_to_core`, `next_handle`, `register`, `registry_lock`, `registry`, `restore_backup_in_place_impl`, `session`, `throttled`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `vault_paths_match`, `with_session`
+// These functions are ignored because they are not marked as `pub`: `close_sessions_for_vault`, `err`, `fields_to_core`, `next_handle`, `register`, `registry_lock`, `registry`, `restore_backup_in_place_impl`, `session`, `throttled`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_reminder`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `vault_paths_match`, `with_session`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ApiRestoreSecret`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -759,6 +759,70 @@ Future<List<BridgeExpiringItem>> expiringItems({
   withinDays: withinDays,
 );
 
+Future<List<BridgeReminder>> listReminders({
+  required BigInt handle,
+  required String collectionId,
+}) => RustLib.instance.api.crateApiListReminders(
+  handle: handle,
+  collectionId: collectionId,
+);
+
+Future<BridgeReminder> createReminder({
+  required BigInt handle,
+  required String collectionId,
+  required String title,
+  required String note,
+  required PlatformInt64 remindAt,
+  required String itemType,
+  required String itemId,
+}) => RustLib.instance.api.crateApiCreateReminder(
+  handle: handle,
+  collectionId: collectionId,
+  title: title,
+  note: note,
+  remindAt: remindAt,
+  itemType: itemType,
+  itemId: itemId,
+);
+
+Future<BridgeReminder> updateReminder({
+  required BigInt handle,
+  required String reminderId,
+  required String title,
+  required String note,
+  required PlatformInt64 remindAt,
+  required String itemType,
+  required String itemId,
+  required bool done,
+}) => RustLib.instance.api.crateApiUpdateReminder(
+  handle: handle,
+  reminderId: reminderId,
+  title: title,
+  note: note,
+  remindAt: remindAt,
+  itemType: itemType,
+  itemId: itemId,
+  done: done,
+);
+
+Future<BridgeReminder> setReminderDone({
+  required BigInt handle,
+  required String reminderId,
+  required bool done,
+}) => RustLib.instance.api.crateApiSetReminderDone(
+  handle: handle,
+  reminderId: reminderId,
+  done: done,
+);
+
+Future<void> deleteReminder({
+  required BigInt handle,
+  required String reminderId,
+}) => RustLib.instance.api.crateApiDeleteReminder(
+  handle: handle,
+  reminderId: reminderId,
+);
+
 Future<List<BridgeLink>> listLinks({
   required BigInt handle,
   required String collectionId,
@@ -1480,6 +1544,61 @@ class BridgePlaylistEntry {
           runtimeType == other.runtimeType &&
           title == other.title &&
           url == other.url;
+}
+
+class BridgeReminder {
+  final String id;
+  final String collectionId;
+  final String title;
+  final String note;
+  final PlatformInt64 remindAt;
+  final String itemType;
+  final String itemId;
+  final bool done;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const BridgeReminder({
+    required this.id,
+    required this.collectionId,
+    required this.title,
+    required this.note,
+    required this.remindAt,
+    required this.itemType,
+    required this.itemId,
+    required this.done,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      collectionId.hashCode ^
+      title.hashCode ^
+      note.hashCode ^
+      remindAt.hashCode ^
+      itemType.hashCode ^
+      itemId.hashCode ^
+      done.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeReminder &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          collectionId == other.collectionId &&
+          title == other.title &&
+          note == other.note &&
+          remindAt == other.remindAt &&
+          itemType == other.itemType &&
+          itemId == other.itemId &&
+          done == other.done &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
 }
 
 class BridgeRestoreResult {
