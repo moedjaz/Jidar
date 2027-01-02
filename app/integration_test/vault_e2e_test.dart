@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:jidar/collection_seeds.dart';
@@ -804,6 +804,41 @@ void main() {
     }
     expect(advanced, isTrue, reason: 'native playback should advance the position');
 
+    // The picture renders into a Flutter texture inside the dialog: the native
+    // frame is non-black and the composited window shows those pixels where the
+    // dialog placed the video surface.
+    final surface = find.byKey(const Key('video-surface'));
+    expect(surface, findsOneWidget);
+    final surfaceRect = tester.getRect(surface);
+    final paneRect = tester.getRect(find.byKey(const Key('video-preview-pane')));
+    expect(surfaceRect.width, greaterThan(80));
+    expect(surfaceRect.height, greaterThan(60));
+    expect(paneRect.contains(surfaceRect.center), isTrue);
+
+    Map<Object?, Object?>? diagnostics;
+    await PlatformBridge.setCaptureProtection(false);
+    try {
+      diagnostics = await const MethodChannel('jidar/video')
+          .invokeMethod<Map<Object?, Object?>>('videoDiagnostics');
+    } finally {
+      await PlatformBridge.setCaptureProtection(true);
+    }
+    expect(diagnostics, isNotNull);
+    final diag = diagnostics!;
+    expect(diag['hasFrame'], isTrue);
+    expect(diag['frameWidth'], greaterThan(0));
+    expect(diag['frameHeight'], greaterThan(0));
+    expect((diag['frameNonBlackRatio'] as num).toDouble(), greaterThan(0.1));
+    expect(diag['frameDistinctColors'], greaterThanOrEqualTo(3));
+    expect(diag['surfaceRectValid'], isTrue);
+    expect(diag['surfaceWidth'], greaterThan(80));
+    expect(diag['surfaceHeight'], greaterThan(60));
+    expect(diag['captureProtected'], isFalse);
+    expect(diag['captured'], isTrue);
+    expect((diag['capturedNonBlackRatio'] as num).toDouble(), greaterThan(0.05));
+    expect(diag['capturedDistinctColors'], greaterThanOrEqualTo(3));
+    expect((diag['aspectRatio'] as num).toDouble(), closeTo(4 / 3, 0.01));
+
     await tester.tap(find.byTooltip('Close preview'));
     await pumpUntilGone(tester, find.byKey(const Key('video-preview-pane')));
 
@@ -814,5 +849,261 @@ void main() {
     expect(find.textContaining('No preview available'), findsNothing);
     await tester.tap(find.byTooltip('Close preview'));
     await pumpUntilGone(tester, find.byKey(const Key('video-preview-pane')));
+  });
+
+  testWidgets('file operations from Documents, Photos and Videos persist after reopening',
+      (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('jidar-sections-file-ops-e2e-');
+    final vaultPath = '${tmp.path}${Platform.pathSeparator}vault';
+    const passphrase = 'jidar-sections-e2e-passphrase';
+
+    final setup = RustVaultBackend();
+    await setup.createVault(vaultPath, passphrase);
+    final handle = await setup.unlock(vaultPath, passphrase);
+    final collections = await seedPrebuiltCollections(setup, handle);
+    final personal = collections.firstWhere((c) => c.name == 'Personal');
+    final work = collections.firstWhere((c) => c.name == 'Work');
+    final finance = collections.firstWhere((c) => c.name == 'Finance');
+    await setup.createFolder(handle, personal.id, '', 'Bills');
+    await setup.importFile(handle, personal.id, 'lease.pdf', 'application/pdf', Uint8List.fromList([1, 2, 3]));
+    await setup.importFile(handle, personal.id, 'receipt.pdf', 'application/pdf', Uint8List.fromList([4, 5]));
+    await setup.importFile(handle, personal.id, 'holiday.jpg', 'image/jpeg', Uint8List.fromList([6, 7]));
+    await setup.importFile(handle, personal.id, 'clip.mp4', 'video/mp4', Uint8List.fromList([8, 9]));
+    await setup.setSetting(handle, 'clipboard_clear_seconds', '0');
+    await setup.lock(handle);
+
+    await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
+
+    Future<void> go(String section) async {
+      final finder = find.byKey(Key('section-$section'));
+      await tester.ensureVisible(finder);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(finder);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> chooseFileMenu(String name, String label) async {
+      final menu = find.byKey(Key('file-menu-$name'));
+      await pumpUntil(tester, menu);
+      await tester.ensureVisible(menu);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(menu);
+      await pumpUntil(tester, find.text(label));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text(label));
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+
+    Future<void> renameFile(String name, String newName) async {
+      await chooseFileMenu(name, 'Rename');
+      await pumpUntil(tester, find.byKey(const Key('prompt-text-field')));
+      await tester.enterText(find.byKey(const Key('prompt-text-field')), newName);
+      await tester.tap(find.text('Save'));
+      await pumpUntil(tester, find.text(newName));
+    }
+
+    // Documents: rename one file, move a file into a folder, and move another
+    // file to the Work collection.
+    await go('documentFiles');
+    await pumpUntil(tester, find.text('lease.pdf'));
+    await renameFile('lease.pdf', 'lease-2027.pdf');
+    await chooseFileMenu('lease-2027.pdf', 'Move to folder…');
+    final folderOption = find.descendant(
+      of: find.byType(SimpleDialog),
+      matching: find.text('Bills'),
+    );
+    await pumpUntil(tester, folderOption);
+    await tester.tap(folderOption);
+    await tester.pump(const Duration(milliseconds: 350));
+    await chooseFileMenu('receipt.pdf', 'Move to collection…');
+    await pumpUntil(tester, find.byKey(const Key('move-to-Work')));
+    await tester.tap(find.byKey(const Key('move-to-Work')));
+    await pumpUntilGone(tester, find.text('receipt.pdf'));
+
+    // Photos: rename a photo and move it to Finance.
+    await go('photos');
+    await pumpUntil(tester, find.text('holiday.jpg'));
+    await renameFile('holiday.jpg', 'beach.jpg');
+    await chooseFileMenu('beach.jpg', 'Move to collection…');
+    await pumpUntil(tester, find.byKey(const Key('move-to-Finance')));
+    await tester.tap(find.byKey(const Key('move-to-Finance')));
+    await pumpUntilGone(tester, find.text('beach.jpg'));
+
+    // Videos: delete the clip into Trash.
+    await go('videos');
+    await pumpUntil(tester, find.text('clip.mp4'));
+    await chooseFileMenu('clip.mp4', 'Delete');
+    await pumpUntilGone(tester, find.text('clip.mp4'));
+
+    // Close the app and reopen it from the same vault directory.
+    await tester.tap(find.byTooltip('Lock vault'));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
+
+    await go('documentFiles');
+    await pumpUntil(tester, find.text('lease-2027.pdf'));
+    expect(find.text('lease.pdf'), findsNothing);
+    expect(find.text('receipt.pdf'), findsNothing);
+    expect(find.text('holiday.jpg'), findsNothing);
+    expect(find.text('clip.mp4'), findsNothing);
+
+    await go('videos');
+    expect(find.text('clip.mp4'), findsNothing);
+    await go('deleted');
+    await pumpUntil(tester, find.text('clip.mp4'));
+
+    await revealCollection(tester, 'Work');
+    await tester.tap(find.byKey(const Key('collection-Work')));
+    await pumpUntil(tester, find.text('receipt.pdf'));
+
+    await revealCollection(tester, 'Finance');
+    await tester.tap(find.byKey(const Key('collection-Finance')));
+    await pumpUntil(tester, find.text('beach.jpg'));
+
+    final check = RustVaultBackend();
+    final checkHandle = await check.unlock(vaultPath, passphrase);
+    final defaultFiles = await check.listFiles(checkHandle, personal.id);
+    final lease = defaultFiles.singleWhere((f) => f.name == 'lease-2027.pdf');
+    final folders = await check.listFolders(checkHandle, personal.id);
+    final bills = folders.singleWhere((f) => f.name == 'Bills');
+    expect(lease.folderId, bills.id);
+    expect(defaultFiles.any((f) => f.name == 'holiday.jpg'), isFalse);
+    final allDefault = await check.listFiles(checkHandle, personal.id, includeDeleted: true);
+    expect(allDefault.any((f) => f.name == 'clip.mp4' && f.isDeleted), isTrue);
+    expect((await check.listFiles(checkHandle, work.id)).single.name, 'receipt.pdf');
+    expect((await check.listFiles(checkHandle, finance.id)).single.name, 'beach.jpg');
+    await check.lock(checkHandle);
+  });
+
+  testWidgets('reminders save, edit, complete, delete and persist after reopening',
+      (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('jidar-reminders-e2e-');
+    final vaultPath = '${tmp.path}${Platform.pathSeparator}vault';
+    const passphrase = 'jidar-reminders-e2e-passphrase';
+
+    final setup = RustVaultBackend();
+    await setup.createVault(vaultPath, passphrase);
+    final handle = await setup.unlock(vaultPath, passphrase);
+    final collections = await seedPrebuiltCollections(setup, handle);
+    final personal = collections.firstWhere((c) => c.name == 'Personal');
+    final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 5 * 86400;
+    await setup.createDocument(
+      handle,
+      personal.id,
+      folderId: '',
+      category: 'passport',
+      title: 'Passport',
+      number: 'P-1',
+      issueDate: 0,
+      expiry: expiry,
+      notes: '',
+      customFields: const [],
+    );
+    await setup.setSetting(handle, 'clipboard_clear_seconds', '0');
+    await setup.lock(handle);
+
+    await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
+
+    Future<void> go(String section) async {
+      final finder = find.byKey(Key('section-$section'));
+      await tester.ensureVisible(finder);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(finder);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> addReminder(String title, String note) async {
+      await tester.tap(find.byKey(const Key('new-reminder-button')));
+      await pumpUntil(tester, find.byKey(const Key('reminder-title')));
+      await tester.enterText(find.byKey(const Key('reminder-title')), title);
+      await tester.enterText(find.byKey(const Key('reminder-note')), note);
+      await tester.tap(find.byKey(const Key('reminder-save')));
+      await pumpUntilGone(tester, find.byKey(const Key('reminder-title')));
+      await pumpUntil(tester, find.text(title));
+    }
+
+    await go('expiring');
+    await pumpUntil(tester, find.byKey(const Key('new-reminder-button')));
+    expect(find.byKey(const Key('expiring-document-Passport')), findsOneWidget);
+    await addReminder('Renew passport', 'Bring the old passport');
+    await pumpUntil(tester, find.text('Bring the old passport'));
+    expect(find.text('Upcoming'), findsOneWidget);
+
+    final check = RustVaultBackend();
+    final checkHandle = await check.unlock(vaultPath, passphrase);
+    var stored = await check.listReminders(checkHandle, personal.id);
+    expect(stored.single.title, 'Renew passport');
+    expect(stored.single.note, 'Bring the old passport');
+    final reminderId = stored.single.id;
+
+    // Edit the saved reminder.
+    final tile = find.byKey(Key('reminder-$reminderId'));
+    await pumpUntil(tester, tile);
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
+    await pumpUntil(tester, find.text('Edit reminder'));
+    await tester.enterText(find.byKey(const Key('reminder-title')), 'Renew passport (urgent)');
+    await tester.tap(find.byKey(const Key('reminder-save')));
+    await pumpUntilGone(tester, find.byKey(const Key('reminder-title')));
+    await pumpUntil(tester, find.text('Renew passport (urgent)'));
+
+    // Mark it done and add a second upcoming reminder.
+    await tester.tap(find.byKey(Key('reminder-done-$reminderId')));
+    await pumpUntil(tester, find.text('Done'));
+    await addReminder('Call the bank', 'Ask about the fee');
+    await pumpUntil(tester, find.text('Ask about the fee'));
+    expect(find.text('Upcoming'), findsOneWidget);
+
+    stored = await check.listReminders(checkHandle, personal.id);
+    expect(stored.length, 2);
+    expect(stored.singleWhere((r) => r.id == reminderId).title, 'Renew passport (urgent)');
+    expect(stored.singleWhere((r) => r.id == reminderId).done, isTrue);
+    final bankId = stored.singleWhere((r) => r.title == 'Call the bank').id;
+    await check.lock(checkHandle);
+
+    // Close and reopen the app; both reminders and their states remain.
+    await tester.tap(find.byTooltip('Lock vault'));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.pumpWidget(JidarApp(backend: RustVaultBackend(), vaultPath: vaultPath));
+    await pumpUntil(tester, find.text('Unlock your vault'));
+    await tester.enterText(find.byKey(const Key('unlock-passphrase')), passphrase);
+    await tester.tap(find.byKey(const Key('unlock-button')));
+    await pumpUntil(tester, find.text('CUSTOM COLLECTIONS'), timeout: const Duration(seconds: 120));
+
+    await go('expiring');
+    await pumpUntil(tester, find.text('Renew passport (urgent)'));
+    expect(find.text('Call the bank'), findsOneWidget);
+    expect(find.text('Ask about the fee'), findsOneWidget);
+    expect(find.byKey(const Key('expiring-document-Passport')), findsOneWidget);
+
+    // Delete after reopening and verify it stays gone.
+    final bankMenu = find.byKey(Key('reminder-menu-$bankId'));
+    await pumpUntil(tester, bankMenu);
+    await tester.ensureVisible(bankMenu);
+    await tester.tap(bankMenu);
+    await pumpUntil(tester, find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Delete'));
+    await pumpUntilGone(tester, find.text('Call the bank'));
+
+    final finalCheck = RustVaultBackend();
+    final finalHandle = await finalCheck.unlock(vaultPath, passphrase);
+    final finalReminders = await finalCheck.listReminders(finalHandle, personal.id);
+    expect(finalReminders.length, 1);
+    expect(finalReminders.single.title, 'Renew passport (urgent)');
+    expect(finalReminders.single.done, isTrue);
+    await finalCheck.lock(finalHandle);
   });
 }

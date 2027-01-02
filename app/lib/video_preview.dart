@@ -105,6 +105,8 @@ class _WindowsVideoEngine implements VaultVideoEngine {
   static const _channel = MethodChannel('jidar/video');
   final _controller = StreamController<VideoPlaybackStatus>.broadcast();
   VideoPlaybackStatus _last = const VideoPlaybackStatus(phase: VideoPlaybackPhase.opening);
+  int? _textureId;
+  double? _aspectRatio;
   bool _handlerSet = false;
   bool _disposed = false;
 
@@ -148,6 +150,8 @@ class _WindowsVideoEngine implements VaultVideoEngine {
             'error' => VideoPlaybackPhase.error,
             _ => VideoPlaybackPhase.opening,
           };
+          final aspect = (args['aspectRatio'] as num?)?.toDouble();
+          if (aspect != null && aspect > 0) _aspectRatio = aspect;
           _emit(VideoPlaybackStatus(
             phase: phase,
             position: Duration(milliseconds: (args['positionMs'] as num?)?.toInt() ?? 0),
@@ -161,17 +165,31 @@ class _WindowsVideoEngine implements VaultVideoEngine {
   }
 
   @override
-  double? get aspectRatio => null;
+  double? get aspectRatio => _aspectRatio;
 
   @override
   Stream<VideoPlaybackStatus> get statuses => _controller.stream;
 
   @override
-  Widget buildSurface(BuildContext context) => const ColoredBox(color: Colors.black);
+  Widget buildSurface(BuildContext context) {
+    final textureId = _textureId;
+    if (textureId == null) return const ColoredBox(color: Colors.black);
+    return Texture(
+      key: const Key('video-surface'),
+      textureId: textureId,
+    );
+  }
 
   @override
   Future<void> open(VaultVideoStream stream, {required String fileName}) async {
     _ensureHandler();
+    try {
+      _textureId = await _channel.invokeMethod<int>('videoGetTextureId');
+    } on MissingPluginException {
+      // _invoke below reports the missing plugin through the status stream.
+    } catch (_) {
+      _textureId = null;
+    }
     await _invoke('videoOpen', {'url': stream.url});
   }
 

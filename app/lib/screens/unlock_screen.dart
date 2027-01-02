@@ -52,7 +52,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
     return Color.lerp(
       theme.colorScheme.onSurfaceVariant,
       theme.colorScheme.onSurface,
-      theme.brightness == Brightness.light ? 0.18 : 0.12,
+      theme.brightness == Brightness.light ? 0.65 : 0.35,
     )!;
   }
 
@@ -65,49 +65,50 @@ class _UnlockScreenState extends State<UnlockScreen> {
     final showEditorial = !narrow && size.width >= 1000 && size.height >= 700;
 
     return Scaffold(
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          const JidarBackdrop(child: SizedBox.expand()),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: KeyedSubtree(
-                key: const Key('lockscreen-effect-layer'),
-                child: widget.backgroundEffect ?? const SizedBox.shrink(),
+      body: JidarBackdrop(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: KeyedSubtree(
+                  key: const Key('lockscreen-effect-layer'),
+                  child: widget.backgroundEffect ?? const SizedBox.shrink(),
+                ),
               ),
             ),
-          ),
-          const Positioned.fill(child: JidarLockscreenDisplayType()),
-          SafeArea(
-            child: narrow
-                ? _narrowLayout(context, theme)
-                : _wideLayout(
-                    context,
-                    theme,
-                    dense: dense,
-                    showEditorial: showEditorial,
-                  ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 10, bottom: 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: JidarCredit(
-                    key: const Key('lockscreen-credit'),
-                    color: _creditColor(theme),
-                    fontSize: narrow ? 10.5 : 11,
+            const Positioned.fill(child: JidarLockscreenDisplayType()),
+            SafeArea(
+              child: narrow
+                  ? _narrowLayout(context, theme)
+                  : _wideLayout(
+                      context,
+                      theme,
+                      dense: dense,
+                      showEditorial: showEditorial,
+                    ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10, bottom: 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: JidarCredit(
+                      key: const Key('lockscreen-credit'),
+                      color: _creditColor(theme),
+                      fontSize: narrow ? 10.5 : 11,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

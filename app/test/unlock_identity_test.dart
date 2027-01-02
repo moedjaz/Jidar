@@ -10,6 +10,7 @@ import 'package:jidar/screens/vault_shell.dart';
 import 'package:jidar/state/vault_controller.dart';
 import 'package:jidar/theme.dart';
 import 'package:jidar/widgets/brand.dart';
+import 'package:jidar/widgets/coffee_ambient.dart';
 import 'package:jidar/widgets/jidar_credit.dart';
 import 'package:jidar/widgets/jidar_logo_3d.dart';
 import 'package:jidar/widgets/lockscreen_typography.dart';
@@ -25,7 +26,8 @@ double _contrast(Color a, Color b) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() {
+  setUpAll(() async {
+    await CoffeeAmbientBackdrop.preload();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('jidar/platform'), (
           call,
@@ -238,20 +240,27 @@ void main() {
         find.byKey(const Key('lockscreen-credit')),
       );
       final theme = Theme.of(context);
-      final tokens = JidarTokens.of(context);
       expect(theme.brightness, entry.key);
       final text = tester.widget<Text>(
         find.byKey(const Key('jidar-credit-text')),
       );
       final color = text.style!.color!;
-      expect(
-        _contrast(color, tokens.unlockGradientTop),
-        greaterThanOrEqualTo(4.5),
+      final palette = CoffeePalette.forTheme(
+        theme.brightness,
+        CoffeeAmbientRichness.full,
       );
-      expect(
-        _contrast(color, tokens.unlockGradientBottom),
-        greaterThanOrEqualTo(4.5),
-      );
+      for (final background in [
+        palette.base,
+        palette.deep,
+        Color.lerp(palette.espresso, palette.warm, 0.5)!,
+        Color.lerp(palette.deep, palette.warm, 0.5)!,
+      ]) {
+        expect(
+          _contrast(color, background),
+          greaterThanOrEqualTo(4.5),
+          reason: 'credit contrast against $background in ${entry.key.name}',
+        );
+      }
       expect(text.style!.fontSize, lessThanOrEqualTo(11.5));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
@@ -563,7 +572,7 @@ void main() {
         )
         .first;
     final children = tester.widget<Stack>(stack).children;
-    final effectLayer = children[1] as Positioned;
+    final effectLayer = children[0] as Positioned;
     final effectSubtree =
         (effectLayer.child as IgnorePointer).child! as KeyedSubtree;
     expect(effectSubtree.key, const Key('lockscreen-effect-layer'));
@@ -574,9 +583,9 @@ void main() {
       ),
       findsOneWidget,
     );
-    final typeLayer = children[2] as Positioned;
+    final typeLayer = children[1] as Positioned;
     expect(typeLayer.child, isA<JidarLockscreenDisplayType>());
-    final foreground = children[3] as SafeArea;
+    final foreground = children[2] as SafeArea;
     expect(
       find.descendant(
         of: find.byWidget(foreground),
@@ -591,5 +600,23 @@ void main() {
       ),
       findsOneWidget,
     );
+    // The coffee ambient backdrop is the bottom layer, beneath the effect
+    // slot, typography and form, and it is not stacked twice.
+    expect(
+      find.ancestor(
+        of: find.byKey(const Key('test-effect')),
+        matching: find.byType(JidarBackdrop),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.ancestor(
+        of: find.byKey(const Key('test-effect')),
+        matching: find.byType(CoffeeAmbientBackdrop),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(CoffeeAmbientBackdrop), findsOneWidget);
+    expect(find.byKey(const Key('coffee-ambient-canvas')), findsOneWidget);
   });
 }

@@ -3,6 +3,8 @@
 #include <dpapi.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include <flutter_plugin_registrar.h>
+#include <flutter_texture_registrar.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <wincodec.h>
@@ -695,6 +697,12 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
         }
       });
 
+  if (FlutterDesktopPluginRegistrarRef video_registrar =
+          engine->GetRegistrarForPlugin("jidar_video")) {
+    video_media::SetTextureRegistrar(
+        FlutterDesktopRegistrarGetTextureRegistrar(video_registrar));
+  }
+
   g_video_channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       engine->messenger(), "jidar/video",
       &flutter::StandardMethodCodec::GetInstance());
@@ -706,7 +714,46 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
         const auto& map = args ? *args : empty;
         const std::string method = call.method_name();
         try {
-          if (method == "videoOpen") {
+          if (method == "videoGetTextureId") {
+            result->Success(flutter::EncodableValue(video_media::EnsureTexture()));
+          } else if (method == "videoDiagnostics") {
+            const video_media::Diagnostics diagnostics =
+                video_media::GetDiagnostics();
+            flutter::EncodableMap out;
+            out[flutter::EncodableValue("textureId")] =
+                flutter::EncodableValue(diagnostics.texture_id);
+            out[flutter::EncodableValue("hasFrame")] =
+                flutter::EncodableValue(diagnostics.has_frame);
+            out[flutter::EncodableValue("frameWidth")] =
+                flutter::EncodableValue(diagnostics.frame_width);
+            out[flutter::EncodableValue("frameHeight")] =
+                flutter::EncodableValue(diagnostics.frame_height);
+            out[flutter::EncodableValue("frameNonBlackRatio")] =
+                flutter::EncodableValue(diagnostics.frame_non_black_ratio);
+            out[flutter::EncodableValue("frameDistinctColors")] =
+                flutter::EncodableValue(diagnostics.frame_distinct_colors);
+            out[flutter::EncodableValue("renderWidth")] =
+                flutter::EncodableValue(diagnostics.render_width);
+            out[flutter::EncodableValue("renderHeight")] =
+                flutter::EncodableValue(diagnostics.render_height);
+            out[flutter::EncodableValue("aspectRatio")] =
+                flutter::EncodableValue(diagnostics.aspect_ratio);
+            out[flutter::EncodableValue("surfaceRectValid")] =
+                flutter::EncodableValue(diagnostics.surface_rect_valid);
+            out[flutter::EncodableValue("surfaceWidth")] =
+                flutter::EncodableValue(diagnostics.surface_width);
+            out[flutter::EncodableValue("surfaceHeight")] =
+                flutter::EncodableValue(diagnostics.surface_height);
+            out[flutter::EncodableValue("captureProtected")] =
+                flutter::EncodableValue(diagnostics.capture_protected);
+            out[flutter::EncodableValue("captured")] =
+                flutter::EncodableValue(diagnostics.captured);
+            out[flutter::EncodableValue("capturedNonBlackRatio")] =
+                flutter::EncodableValue(diagnostics.captured_non_black_ratio);
+            out[flutter::EncodableValue("capturedDistinctColors")] =
+                flutter::EncodableValue(diagnostics.captured_distinct_colors);
+            result->Success(flutter::EncodableValue(out));
+          } else if (method == "videoOpen") {
             std::string error;
             if (!video_media::Open(g_window.load(), GetString(map, "url"), &error)) {
               result->Error("video_open_failed",
@@ -768,6 +815,8 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
         event[flutter::EncodableValue("durationMs")] =
             flutter::EncodableValue(duration_ms);
         event[flutter::EncodableValue("error")] = flutter::EncodableValue(error);
+        event[flutter::EncodableValue("aspectRatio")] =
+            flutter::EncodableValue(video_media::AspectRatio());
         g_video_channel->InvokeMethod(
             "videoEvent",
             std::make_unique<flutter::EncodableValue>(event));

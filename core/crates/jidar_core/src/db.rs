@@ -5,7 +5,25 @@ use rusqlite::Connection;
 use crate::crypto::{aad, aead_decrypt, aead_encrypt, hex_encode, KEY_LEN};
 use crate::error::{JidarError, Result};
 
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
+
+/// v6: personal reminders (encrypted title and note, optional linked item and a
+/// done flag), scoped to a collection like notes.
+pub const SCHEMA_V6: &str = r#"
+CREATE TABLE reminders (
+  id TEXT PRIMARY KEY,
+  collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+  title BLOB NOT NULL,
+  note BLOB NOT NULL,
+  remind_at INTEGER NOT NULL,
+  item_type TEXT NOT NULL DEFAULT '',
+  item_id TEXT NOT NULL DEFAULT '',
+  done INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_reminders_collection ON reminders(collection_id, remind_at);
+"#;
 
 /// v5: a vault anchor (vault_id, header epoch and header digest) stored inside the
 /// encrypted database so a missing database or a rolled-back header fails closed.
@@ -323,6 +341,22 @@ pub fn migrate(conn: &Connection) -> Result<u32> {
             .map_err(|e| JidarError::Storage(e.to_string()))?;
     }
 
+    if current < 6 {
+        conn.execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+        if let Err(e) = conn.execute_batch(SCHEMA_V6) {
+            let _ = conn.execute_batch("ROLLBACK;");
+            return Err(JidarError::Storage(format!("schema v6 failed: {e}")));
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?1)",
+            [crate::header::now_unix() as i64],
+        )
+        .map_err(|e| JidarError::Storage(format!("cannot record schema version: {e}")))?;
+        conn.execute_batch("COMMIT;")
+            .map_err(|e| JidarError::Storage(e.to_string()))?;
+    }
+
     Ok(SCHEMA_VERSION)
 }
 
@@ -407,5 +441,41 @@ pub(crate) fn open_opt_text(
     match blob {
         Some(b) => Ok(Some(open_text(key, aad, &b)?)),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::random_hex;
+
+    #[test]
+    fn migrate_applies_reminders_schema_to_v5_and_fresh_databases() {
+        let dir = std::env::temp_dir().join(format!("jidar-db-migrate-{}", random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = [7u8; KEY_LEN];
+        let conn = create_encrypted(&dir.join("vault.db"), &key).unwrap();
+        assert_eq!(migrate(&conn).unwrap(), 6);
+        assert_eq!(schema_version(&conn).unwrap(), 6);
+        let reminders: i64 = conn
+            .query_row("SELECT COUNT(*) FROM reminders", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(reminders, 0);
+
+        // A v5 database gains the reminders table when reopened.
+        conn.execute_batch(
+            "DROP TABLE reminders; DELETE FROM schema_migrations WHERE version = 6;",
+        )
+        .unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 5);
+        assert_eq!(migrate(&conn).unwrap(), 6);
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'reminders'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 1);
     }
 }

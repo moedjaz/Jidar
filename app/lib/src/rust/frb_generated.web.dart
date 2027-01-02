@@ -75,6 +75,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgePlaylistEntry dco_decode_bridge_playlist_entry(dynamic raw);
 
   @protected
+  BridgeReminder dco_decode_bridge_reminder(dynamic raw);
+
+  @protected
   BridgeRestoreResult dco_decode_bridge_restore_result(dynamic raw);
 
   @protected
@@ -139,6 +142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BridgePlaylistEntry> dco_decode_list_bridge_playlist_entry(dynamic raw);
+
+  @protected
+  List<BridgeReminder> dco_decode_list_bridge_reminder(dynamic raw);
 
   @protected
   List<BridgeSearchHit> dco_decode_list_bridge_search_hit(dynamic raw);
@@ -228,6 +234,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgePlaylistEntry sse_decode_bridge_playlist_entry(
     SseDeserializer deserializer,
   );
+
+  @protected
+  BridgeReminder sse_decode_bridge_reminder(SseDeserializer deserializer);
 
   @protected
   BridgeRestoreResult sse_decode_bridge_restore_result(
@@ -320,6 +329,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BridgePlaylistEntry> sse_decode_list_bridge_playlist_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BridgeReminder> sse_decode_list_bridge_reminder(
     SseDeserializer deserializer,
   );
 
@@ -441,6 +455,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_bridge_reminder(
+    BridgeReminder self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bridge_restore_result(
     BridgeRestoreResult self,
     SseSerializer serializer,
@@ -557,6 +577,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_bridge_playlist_entry(
     List<BridgePlaylistEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_bridge_reminder(
+    List<BridgeReminder> self,
     SseSerializer serializer,
   );
 
