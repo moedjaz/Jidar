@@ -75,6 +75,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgePlaylistEntry dco_decode_bridge_playlist_entry(dynamic raw);
 
   @protected
+  BridgeRestoreResult dco_decode_bridge_restore_result(dynamic raw);
+
+  @protected
   BridgeSearchHit dco_decode_bridge_search_hit(dynamic raw);
 
   @protected
@@ -220,6 +223,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgePlaylistEntry sse_decode_bridge_playlist_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BridgeRestoreResult sse_decode_bridge_restore_result(
     SseDeserializer deserializer,
   );
 
@@ -421,6 +429,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_bridge_playlist_entry(
     BridgePlaylistEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bridge_restore_result(
+    BridgeRestoreResult self,
     SseSerializer serializer,
   );
 

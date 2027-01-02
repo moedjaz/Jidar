@@ -109,6 +109,15 @@ pub struct BridgeBackupSummary {
     pub backup_bytes: i64,
 }
 
+#[derive(Clone, Debug)]
+pub struct BridgeRestoreResult {
+    pub vault_id: String,
+    pub created_at: i64,
+    pub entry_count: i64,
+    pub backup_bytes: i64,
+    pub safety_copy: String,
+}
+
 fn registry() -> &'static Mutex<HashMap<u64, Arc<Mutex<Session>>>> {
     static SESSIONS: OnceLock<Mutex<HashMap<u64, Arc<Mutex<Session>>>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -201,6 +210,7 @@ fn to_bridge_hit(h: SearchHit) -> BridgeSearchHit {
 }
 
 pub fn vault_exists(path: String) -> bool {
+    let _ = backup::recover_interrupted_restore(std::path::Path::new(&path));
     Vault::new(path).exists()
 }
 
@@ -240,6 +250,7 @@ fn register(session: Session) -> Result<u64, String> {
 
 /// Unlocks a vault with the passphrase and returns an opaque session handle.
 pub fn unlock_vault(path: String, passphrase: String) -> Result<u64, String> {
+    let _ = backup::recover_interrupted_restore(std::path::Path::new(&path));
     let key = throttle::key(std::path::Path::new(&path));
     let session = throttled(&key, || Vault::new(path).unlock(&passphrase)).map_err(err)?;
     register(session)
@@ -247,6 +258,7 @@ pub fn unlock_vault(path: String, passphrase: String) -> Result<u64, String> {
 
 /// Unlocks a vault with the 24-word recovery phrase and returns a session handle.
 pub fn unlock_vault_with_recovery(path: String, phrase: String) -> Result<u64, String> {
+    let _ = backup::recover_interrupted_restore(std::path::Path::new(&path));
     let key = throttle::key(std::path::Path::new(&path));
     let session =
         throttled(&key, || Vault::new(path).unlock_with_recovery(&phrase)).map_err(err)?;
@@ -660,6 +672,113 @@ pub fn restore_backup_with_recovery(
     backup::restore_backup_with_recovery(&path, &destination, &phrase)
         .map(to_bridge_backup_summary)
         .map_err(err)
+}
+
+enum ApiRestoreSecret<'a> {
+    Passphrase(&'a str),
+    RecoveryPhrase(&'a str),
+}
+
+fn vault_paths_match(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn close_sessions_for_vault(vault_dir: &std::path::Path) {
+    let removed: Vec<Arc<Mutex<Session>>> = {
+        let mut reg = registry_lock();
+        let ids: Vec<u64> = reg
+            .iter()
+            .filter_map(|(id, arc)| {
+                let dir = arc
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .vault_dir()
+                    .to_path_buf();
+                vault_paths_match(&dir, vault_dir).then_some(*id)
+            })
+            .collect();
+        ids.into_iter().filter_map(|id| reg.remove(&id)).collect()
+    };
+    for arc in removed {
+        let mut guard = arc.lock().unwrap_or_else(|p| p.into_inner());
+        guard.lock();
+    }
+}
+
+fn restore_backup_in_place_impl(
+    handle: u64,
+    vault_path: String,
+    backup_path: String,
+    secret: ApiRestoreSecret<'_>,
+) -> Result<BridgeRestoreResult, String> {
+    let session_arc = session(handle)?;
+    let mut guard = session_arc.lock().unwrap_or_else(|p| p.into_inner());
+    let session_dir = guard.vault_dir().to_path_buf();
+    if !vault_paths_match(&session_dir, std::path::Path::new(&vault_path)) {
+        return Err("restore path does not match the open vault".to_string());
+    }
+    let prepared = match secret {
+        ApiRestoreSecret::Passphrase(passphrase) => {
+            backup::prepare_in_place_restore(&session_dir, &backup_path, passphrase)
+        }
+        ApiRestoreSecret::RecoveryPhrase(phrase) => {
+            backup::prepare_in_place_restore_with_recovery(&session_dir, &backup_path, phrase)
+        }
+    }
+    .map_err(err)?;
+    guard.lock();
+    drop(guard);
+    drop(session_arc);
+    close_sessions_for_vault(&session_dir);
+    let result = backup::commit_in_place_restore(prepared).map_err(err)?;
+    let summary = result.summary;
+    Ok(BridgeRestoreResult {
+        vault_id: summary.vault_id,
+        created_at: summary.created_at as i64,
+        entry_count: summary.entry_count as i64,
+        backup_bytes: summary.backup_bytes as i64,
+        safety_copy: result.safety_copy.to_string_lossy().to_string(),
+    })
+}
+
+/// Replaces the active vault at `vault_path` with a verified backup in place.
+/// The current session is locked and closed before the directory swap; an
+/// encrypted safety copy of the previous vault is kept beside it. On any error
+/// the original vault is rolled back and stays openable.
+pub fn restore_backup_in_place(
+    handle: u64,
+    vault_path: String,
+    backup_path: String,
+    passphrase: String,
+) -> Result<BridgeRestoreResult, String> {
+    restore_backup_in_place_impl(
+        handle,
+        vault_path,
+        backup_path,
+        ApiRestoreSecret::Passphrase(&passphrase),
+    )
+}
+
+/// Replaces the active vault with a backup verified by its 24-word recovery
+/// phrase. See [`restore_backup_in_place`].
+pub fn restore_backup_in_place_with_recovery(
+    handle: u64,
+    vault_path: String,
+    backup_path: String,
+    phrase: String,
+) -> Result<BridgeRestoreResult, String> {
+    restore_backup_in_place_impl(
+        handle,
+        vault_path,
+        backup_path,
+        ApiRestoreSecret::RecoveryPhrase(&phrase),
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -1333,6 +1452,7 @@ pub fn biometric_disable(handle: u64) -> Result<(), String> {
 
 /// Unlocks a vault with a platform unlock secret and returns a session handle.
 pub fn unlock_vault_with_biometric(path: String, secret: Vec<u8>) -> Result<u64, String> {
+    let _ = backup::recover_interrupted_restore(std::path::Path::new(&path));
     // A platform unlock secret is random, so its failures are not password guessing:
     // keep its throttle separate from the passphrase count.
     let key = format!("{}#biometric", throttle::key(std::path::Path::new(&path)));

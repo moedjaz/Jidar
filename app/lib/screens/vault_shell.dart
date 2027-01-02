@@ -24,6 +24,7 @@ import '../widgets/brand.dart';
 enum _FileSectionKind { all, documents, photos, videos }
 
 typedef DocumentImagePicker = Future<List<XFile>> Function();
+typedef BackupPicker = Future<XFile?> Function();
 
 class VaultShell extends StatefulWidget {
   const VaultShell({
@@ -31,11 +32,13 @@ class VaultShell extends StatefulWidget {
     required this.controller,
     this.thumbnailGenerator,
     this.documentImagePicker,
+    this.backupPicker,
   });
 
   final VaultController controller;
   final ThumbnailGenerator? thumbnailGenerator;
   final DocumentImagePicker? documentImagePicker;
+  final BackupPicker? backupPicker;
 
   @override
   State<VaultShell> createState() => _VaultShellState();
@@ -4380,7 +4383,7 @@ class _VaultShellState extends State<VaultShell> {
               key: const Key('restore-backup'),
               leading: const _IconBadge(icon: Icons.settings_backup_restore),
               title: const Text('Restore from backup'),
-              subtitle: _mutedText(theme, 'Restore into an empty folder'),
+              subtitle: _mutedText(theme, 'Replace this vault with a backup, safe copy kept'),
               onTap: () => _restoreBackup(context),
             ),
           ],
@@ -4615,6 +4618,8 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<XFile?> _pickBackup(BuildContext context) async {
+    final injected = widget.backupPicker;
+    if (injected != null) return injected();
     return _withPicker(() => openFile(
       confirmButtonText: 'Select backup',
       acceptedTypeGroups: const [
@@ -4658,41 +4663,72 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   Future<void> _restoreBackup(BuildContext context) async {
-    if (c.activity != null) return;
+    if (c.activity != null || !c.unlocked) return;
     XFile? file;
-    String? destinationDir;
     try {
       file = await _pickBackup(context);
-      if (file == null) return;
-      destinationDir = await _withPicker(() => getDirectoryPath(confirmButtonText: 'Restore here'));
     } catch (e) {
       if (context.mounted) _toast(context, 'Could not open the restore picker: ${c.friendlyError(e)}');
       return;
     }
-    if (destinationDir == null || !context.mounted) return;
-    final secret = await _promptSecret(context, title: 'Restore backup');
-    if (secret == null) return;
-    final destination = '$destinationDir${Platform.pathSeparator}jidar-vault';
+    if (file == null || !context.mounted) return;
+    final secret = await _promptSecret(
+      context,
+      title: 'Restore backup',
+      label: 'Passphrase from the backup',
+    );
+    if (secret == null || !context.mounted) return;
+    final isRecovery = secret.startsWith('r:');
+    final credential = isRecovery ? secret.substring(2).trim() : secret.substring(2);
+    BackupSummary summary;
     try {
-      final summary = secret.startsWith('r:')
-          ? await c.restoreBackupWithRecovery(
-              file.path,
-              destination,
-              secret.substring(2).trim(),
-            )
-          : await c.restoreBackup(file.path, destination, secret.substring(2));
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Restored ${summary.entryCount} entries into $destination. Point Jidar at that folder to open it.',
-            ),
-          ),
-        );
-      }
+      summary = isRecovery
+          ? await c.verifyBackupWithRecovery(file.path, credential)
+          : await c.verifyBackup(file.path, credential);
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore failed: ${c.friendlyError(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Backup verification failed: ${c.friendlyError(e)}')),
+        );
+      }
+      return;
+    }
+    if (!context.mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Replace the current vault?'),
+        content: Text(
+          'The verified backup (${summary.entryCount} entries) will replace your current vault. '
+          'A safety copy of the current vault is kept first and stays encrypted; it can still be '
+          'opened with your current passphrase.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('cancel-restore-backup'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm-restore-backup'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Replace vault'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      if (isRecovery) {
+        await c.restoreBackupInPlaceWithRecovery(file.path, credential);
+      } else {
+        await c.restoreBackupInPlace(file.path, credential);
+      }
+    } catch (e) {
+      if (context.mounted && c.unlocked) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Restore failed: ${c.friendlyError(e)}')),
+        );
       }
     }
   }

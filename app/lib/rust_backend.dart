@@ -395,24 +395,44 @@ class RustVaultBackend implements VaultBackend {
   }
 
   @override
-  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase) async {
-    final s = await rust.restoreBackup(path: path, destination: destination, passphrase: passphrase);
-    return _summary(s);
+  Future<RestoreResult> restoreBackupInPlace(
+    int handle,
+    String vaultPath,
+    String path,
+    String passphrase,
+  ) async {
+    final r = await rust.restoreBackupInPlace(
+      handle: _h(handle),
+      vaultPath: vaultPath,
+      backupPath: path,
+      passphrase: passphrase,
+    );
+    return _restoreResult(r);
   }
 
   @override
-  Future<BackupSummary> restoreBackupWithRecovery(
+  Future<RestoreResult> restoreBackupInPlaceWithRecovery(
+    int handle,
+    String vaultPath,
     String path,
-    String destination,
     String phrase,
   ) async {
-    final s = await rust.restoreBackupWithRecovery(
-      path: path,
-      destination: destination,
+    final r = await rust.restoreBackupInPlaceWithRecovery(
+      handle: _h(handle),
+      vaultPath: vaultPath,
+      backupPath: path,
       phrase: phrase,
     );
-    return _summary(s);
+    return _restoreResult(r);
   }
+
+  RestoreResult _restoreResult(rust.BridgeRestoreResult r) => RestoreResult(
+        vaultId: r.vaultId,
+        createdAt: r.createdAt,
+        entryCount: r.entryCount,
+        backupBytes: r.backupBytes,
+        safetyCopy: r.safetyCopy,
+      );
 
   BackupSummary _summary(rust.BridgeBackupSummary s) => BackupSummary(
         vaultId: s.vaultId,

@@ -688,6 +688,9 @@ class FakeVaultBackend implements VaultBackend {
   static final Map<String, List<VaultTag>> _tags = {};
   static final Map<String, List<NoteTag>> _noteTags = {};
   static final Map<String, String> _backupPassphrases = {};
+  static final Map<String, String> _backupRecoveryPhrases = {};
+  static final Map<String, Map<String, List<String>>> _backupDocumentFiles = {};
+  static final Map<String, Map<int, String>> _backupSecretValues = {};
   static int _seq = 1;
 
   String _tagId() => 'extra${_seq++}';
@@ -735,10 +738,61 @@ class FakeVaultBackend implements VaultBackend {
     return List<NoteTag>.from(_noteTags[vault] ?? []);
   }
 
+  String _backupSnapshotKey(String backupPath) => '__backup__$backupPath';
+
+  void _copyVaultState(String from, String to) {
+    void copyList<T>(Map<String, List<T>> map) {
+      final source = map[from];
+      if (source == null) {
+        map.remove(to);
+      } else {
+        map[to] = List<T>.from(source);
+      }
+    }
+
+    copyList(_collections);
+    copyList(_files);
+    copyList(_notes);
+    copyList(_folders);
+    copyList(_favourites);
+    copyList(_tags);
+    copyList(_noteTags);
+    copyList(_secrets);
+    copyList(_itemTags);
+    copyList(_documents);
+    copyList(_links);
+    copyList(_smartFolders);
+    _settings[to] = Map<String, String>.from(_settings[from] ?? {});
+    _passphrases[to] = _passphrases[from] ?? '';
+    _recoveryPhrases[to] = _recoveryPhrases[from] ?? '';
+  }
+
+  static final Map<String, Map<String, Uint8List>> _backupBlobs = {};
+  static final Map<String, Map<String, Uint8List>> _backupThumbnails = {};
+
+  void _restoreBackupMedia(String backupPath) {
+    _blobs.addAll(_backupBlobs[backupPath] ?? const {});
+    _fileThumbnails.addAll(_backupThumbnails[backupPath] ?? const {});
+    _secretValues.addAll(_backupSecretValues[backupPath] ?? const {});
+    final docs = _backupDocumentFiles[backupPath] ?? const {};
+    for (final entry in docs.entries) {
+      _documentFiles[entry.key] = List<String>.from(entry.value);
+    }
+  }
+
   @override
   Future<BackupInfo> createBackup(int handle, String destination) async {
     final vault = _vault(handle);
     _backupPassphrases[destination] = _passphrases[vault] ?? '';
+    _backupRecoveryPhrases[destination] = _recoveryPhrases[vault] ?? '';
+    _copyVaultState(vault, _backupSnapshotKey(destination));
+    _backupBlobs[destination] = Map<String, Uint8List>.from(_blobs);
+    _backupThumbnails[destination] = Map<String, Uint8List>.from(_fileThumbnails);
+    _backupSecretValues[destination] = Map<int, String>.from(_secretValues);
+    _backupDocumentFiles[destination] = {
+      for (final entry in _documentFiles.entries)
+        entry.key: List<String>.from(entry.value),
+    };
     return BackupInfo(destination: destination, bytes: 1024, entryCount: 3);
   }
 
@@ -749,28 +803,85 @@ class FakeVaultBackend implements VaultBackend {
     return const BackupSummary(vaultId: 'vault', createdAt: 0, entryCount: 3, backupBytes: 1024);
   }
 
+  String _normalizePhrase(String phrase) => phrase
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((word) => word.isNotEmpty)
+      .join(' ');
+
+  bool _matchesBackupRecovery(String path, String phrase) {
+    final expected = _backupRecoveryPhrases[path];
+    if (expected == null) return false;
+    if (_normalizePhrase(phrase).split(' ').length != 24) return false;
+    return _normalizePhrase(expected) == _normalizePhrase(phrase);
+  }
+
   @override
   Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase) async {
-    if (phrase.split(' ').length != 24) throw StateError('invalid recovery phrase');
+    if (!_matchesBackupRecovery(path, phrase)) {
+      throw StateError('invalid recovery phrase');
+    }
     return verifyBackup(path, _backupPassphrases[path] ?? '');
   }
 
-  @override
-  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase) async {
-    await verifyBackup(path, passphrase);
-    _passphrases[destination] = passphrase;
-    _collections.putIfAbsent(destination, () => []);
-    _files.putIfAbsent(destination, () => []);
-    _notes.putIfAbsent(destination, () => []);
-    _folders.putIfAbsent(destination, () => []);
-    _favourites.putIfAbsent(destination, () => []);
-    return verifyBackup(path, passphrase);
+  Future<RestoreResult> _restoreBackupInPlace(int handle, String vaultPath, String path) async {
+    final vault = _vault(handle);
+    if (vault != vaultPath) throw StateError('restore path does not match the open vault');
+    if (_backupPassphrases[path] == null) throw StateError('backup not found');
+    final summary = await verifyBackup(path, _backupPassphrases[path] ?? '');
+    final snapshotKey = _backupSnapshotKey(path);
+    if (!_passphrases.containsKey(snapshotKey)) throw StateError('backup not found');
+
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    var safety = '$vaultPath.pre-restore-$stamp';
+    var suffix = 1;
+    while (_passphrases.containsKey(safety)) {
+      safety = '$vaultPath.pre-restore-$stamp-${suffix++}';
+    }
+
+    _copyVaultState(vaultPath, safety);
+    _copyVaultState(snapshotKey, vaultPath);
+    _passphrases[vaultPath] = _backupPassphrases[path] ?? '';
+    _recoveryPhrases[vaultPath] = _backupRecoveryPhrases[path] ?? '';
+    _restoreBackupMedia(path);
+    _sessionVault.remove(handle);
+    _recoverySessions.remove(handle);
+    _biometricSecrets.remove(vaultPath);
+
+    return RestoreResult(
+      vaultId: summary.vaultId,
+      createdAt: summary.createdAt,
+      entryCount: summary.entryCount,
+      backupBytes: summary.backupBytes,
+      safetyCopy: safety,
+    );
   }
 
   @override
-  Future<BackupSummary> restoreBackupWithRecovery(String path, String destination, String phrase) async {
-    if (phrase.split(' ').length != 24) throw StateError('invalid recovery phrase');
-    return restoreBackup(path, destination, _backupPassphrases[path] ?? '');
+  Future<RestoreResult> restoreBackupInPlace(
+    int handle,
+    String vaultPath,
+    String path,
+    String passphrase,
+  ) async {
+    final vault = _vault(handle);
+    if (vault != vaultPath) throw StateError('restore path does not match the open vault');
+    if (_backupPassphrases[path] == null) throw StateError('backup not found');
+    if (_backupPassphrases[path] != passphrase) throw StateError('invalid credentials');
+    return _restoreBackupInPlace(handle, vaultPath, path);
+  }
+
+  @override
+  Future<RestoreResult> restoreBackupInPlaceWithRecovery(
+    int handle,
+    String vaultPath,
+    String path,
+    String phrase,
+  ) async {
+    if (!_matchesBackupRecovery(path, phrase)) {
+      throw StateError('invalid recovery phrase');
+    }
+    return _restoreBackupInPlace(handle, vaultPath, path);
   }
 
   static final Map<String, List<VaultSecret>> _secrets = {};

@@ -28,12 +28,14 @@ class JidarApp extends StatefulWidget {
     required this.vaultPath,
     this.appearanceStore,
     this.documentImagePicker,
+    this.backupPicker,
   });
 
   final VaultBackend backend;
   final String vaultPath;
   final AppearanceStore? appearanceStore;
   final DocumentImagePicker? documentImagePicker;
+  final BackupPicker? backupPicker;
 
   @override
   State<JidarApp> createState() => _JidarAppState();
@@ -108,6 +110,7 @@ class _JidarAppState extends State<JidarApp> {
     return VaultShell(
       controller: _controller,
       documentImagePicker: widget.documentImagePicker,
+      backupPicker: widget.backupPicker,
     );
   }
 }

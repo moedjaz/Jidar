@@ -77,6 +77,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   int? _handle;
   String? _error;
   bool _busy = false;
+  RestoreResult? _restoreNotice;
 
   List<VaultCollection> _collections = [];
   String? _defaultCollectionId;
@@ -204,6 +205,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   bool get notificationTitles => _notificationTitles;
   String? get pendingSharedLink => _pendingSharedLink;
   bool get unlockedWithRecovery => _unlockedWithRecovery;
+  RestoreResult? get restoreNotice => _restoreNotice;
 
   /// True on platforms with a system biometric/Hello unlock (Windows, Android).
   bool get biometricSupported => Platform.isWindows || Platform.isAndroid;
@@ -366,6 +368,7 @@ _section = VaultSection.everything;
     _current = resolved ?? (_collections.isEmpty ? null : _collections.first);
     await _loadCurrent();
     _unlockedWithRecovery = await backend.sessionUnlockedWithRecovery(handle);
+    _restoreNotice = null;
     if (Platform.isAndroid) {
       // A shared URL is untrusted input: hold it for confirmation, never save
       // or fetch it automatically.
@@ -1641,21 +1644,58 @@ _section = VaultSection.everything;
         () => backend.verifyBackupWithRecovery(path, phrase),
       );
 
-  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase) =>
-      _tracked(
-        'Restoring vault…',
-        () => backend.restoreBackup(path, destination, passphrase),
-      );
+  Future<RestoreResult> restoreBackupInPlace(String path, String passphrase) {
+    final handle = _requiredHandle();
+    return _restoreInPlace(
+      handle,
+      () => backend.restoreBackupInPlace(handle, vaultPath, path, passphrase),
+    );
+  }
 
-  Future<BackupSummary> restoreBackupWithRecovery(
-    String path,
-    String destination,
-    String phrase,
-  ) =>
-      _tracked(
-        'Restoring vault…',
-        () => backend.restoreBackupWithRecovery(path, destination, phrase),
-      );
+  Future<RestoreResult> restoreBackupInPlaceWithRecovery(String path, String phrase) {
+    final handle = _requiredHandle();
+    return _restoreInPlace(
+      handle,
+      () => backend.restoreBackupInPlaceWithRecovery(handle, vaultPath, path, phrase),
+    );
+  }
+
+  Future<RestoreResult> _restoreInPlace(
+    int handle,
+    Future<RestoreResult> Function() action,
+  ) async {
+    try {
+      final result = await _tracked('Restoring vault…', action);
+      try {
+        await backend.lock(handle);
+      } catch (_) {}
+      _loadGeneration++;
+      _clearSessionFields();
+      _helloEnrolled = false;
+      _restoreNotice = result;
+      _busy = false;
+      notifyListeners();
+      return result;
+    } catch (e) {
+      var sessionAlive = true;
+      try {
+        await backend.sessionUnlockedWithRecovery(handle);
+      } catch (_) {
+        sessionAlive = false;
+      }
+      if (!sessionAlive) {
+        _loadGeneration++;
+        _clearSessionFields();
+        _helloEnrolled = false;
+        _restoreNotice = null;
+        _error =
+            'Restore failed: ${friendlyError(e)} Your original vault is intact — unlock it with your current passphrase.';
+        _busy = false;
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
 
   Future<void> restoreNote(String noteId) async {
     await backend.restoreNote(_requiredHandle(), noteId);
