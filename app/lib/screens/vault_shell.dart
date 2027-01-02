@@ -28,6 +28,7 @@ enum _FileSectionKind { all, documents, photos, videos }
 
 typedef DocumentImagePicker = Future<List<XFile>> Function();
 typedef BackupPicker = Future<XFile?> Function();
+typedef ExportLocationPicker = Future<String?> Function(String suggestedName);
 
 class VaultShell extends StatefulWidget {
   const VaultShell({
@@ -36,12 +37,14 @@ class VaultShell extends StatefulWidget {
     this.thumbnailGenerator,
     this.documentImagePicker,
     this.backupPicker,
+    this.exportLocationPicker,
   });
 
   final VaultController controller;
   final ThumbnailGenerator? thumbnailGenerator;
   final DocumentImagePicker? documentImagePicker;
   final BackupPicker? backupPicker;
+  final ExportLocationPicker? exportLocationPicker;
 
   @override
   State<VaultShell> createState() => _VaultShellState();
@@ -49,6 +52,7 @@ class VaultShell extends StatefulWidget {
 
 class _VaultShellState extends State<VaultShell> {
   String _folderFilter = '';
+  String _lastViewKey = '';
   String _tagFilter = '';
   String _linkKindFilter = '';
   String _collectionTypeFilter = '';
@@ -135,6 +139,11 @@ class _VaultShellState extends State<VaultShell> {
       animation: c,
       builder: (context, _) {
         _maybeConfirmSharedLink(context);
+        final viewKey = '${c.section.name}:${c.currentCollection?.id}';
+        if (_lastViewKey != viewKey) {
+          _lastViewKey = viewKey;
+          _folderFilter = '';
+        }
         final theme = Theme.of(context);
         final narrow = MediaQuery.sizeOf(context).width < 720;
         final targetLabel = c.currentCollection == null
@@ -414,7 +423,7 @@ class _VaultShellState extends State<VaultShell> {
       case VaultSection.links:
         return _linksPage(context);
       case VaultSection.expiring:
-        return _expiringPage(context);
+        return _remindersPage(context);
       case VaultSection.favourites:
         return _favouritesPage(context);
       case VaultSection.smart:
@@ -657,6 +666,7 @@ class _VaultShellState extends State<VaultShell> {
                             file: files[i],
                             thumbnails: _thumbnails,
                             onTap: () => _previewFile(context, files[i]),
+                            trailing: _fileMenu(context, files[i], compact: true),
                           ),
                         ),
             ),
@@ -1233,21 +1243,38 @@ class _VaultShellState extends State<VaultShell> {
         maxLines: 1,
       ),
       onTap: () => _previewFile(context, file),
-      trailing: PopupMenuButton<String>(
-        key: Key('file-menu-${file.name}'),
-        tooltip: 'File actions',
-        icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
-        onSelected: (action) => _fileAction(context, file, action),
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'preview', child: Text('Preview')),
-          PopupMenuItem(value: 'rename', child: Text('Rename')),
-          PopupMenuItem(value: 'move', child: Text('Move to folder…')),
-          PopupMenuItem(value: 'collection', child: Text('Move to collection…')),
-          PopupMenuItem(value: 'export', child: Text('Export')),
-          PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
-          PopupMenuItem(value: 'delete', child: Text('Delete')),
-        ],
-      ),
+      trailing: _fileMenu(context, file),
+    );
+  }
+
+  /// Shared file action menu used by both the list row and the grid card so
+  /// every file section exposes the same operations.
+  Widget _fileMenu(BuildContext context, VaultFile file, {bool compact = false}) {
+    final theme = Theme.of(context);
+    final menu = PopupMenuButton<String>(
+      key: Key('file-menu-${file.name}'),
+      tooltip: 'File actions',
+      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
+      iconSize: compact ? 18 : null,
+      icon: Icon(Icons.more_horiz, size: compact ? 18 : 20, color: theme.colorScheme.onSurfaceVariant),
+      onSelected: (action) => _fileAction(context, file, action),
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: 'preview', child: Text('Preview')),
+        PopupMenuItem(value: 'rename', child: Text('Rename')),
+        PopupMenuItem(value: 'move', child: Text('Move to folder…')),
+        PopupMenuItem(value: 'collection', child: Text('Move to collection…')),
+        PopupMenuItem(value: 'export', child: Text('Export')),
+        PopupMenuItem(value: 'favourite', child: Text('Toggle favourite')),
+        PopupMenuItem(value: 'delete', child: Text('Delete')),
+      ],
+    );
+    if (!compact) return menu;
+    return Material(
+      color: theme.colorScheme.surface.withValues(alpha: 0.88),
+      shape: const CircleBorder(),
+      elevation: 1,
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(width: 32, height: 32, child: menu),
     );
   }
 
@@ -1283,9 +1310,10 @@ class _VaultShellState extends State<VaultShell> {
         break;
       case 'export':
         try {
-          final location = await _withPicker(() => getSaveLocation(suggestedName: file.name));
-          if (location != null && context.mounted) {
-            await _guard(context, () => c.exportFile(file.id, location.path));
+          final destination = await _withPicker(() => _exportDestination(file.name));
+          if (destination != null && context.mounted) {
+            final ok = await _guard(context, () => c.exportFile(file.id, destination));
+            if (ok && context.mounted) _toast(context, 'Exported "${file.name}".');
           }
         } catch (e) {
           if (context.mounted) _toast(context, 'Could not export: ${c.friendlyError(e)}');
@@ -1298,6 +1326,13 @@ class _VaultShellState extends State<VaultShell> {
         await _guard(context, () => c.deleteFile(file.id));
         break;
     }
+  }
+
+  Future<String?> _exportDestination(String suggestedName) async {
+    final picker = widget.exportLocationPicker;
+    if (picker != null) return picker(suggestedName);
+    final location = await getSaveLocation(suggestedName: suggestedName);
+    return location?.path;
   }
 
   Future<void> _previewFile(BuildContext context, VaultFile file) async {
@@ -2463,7 +2498,9 @@ class _VaultShellState extends State<VaultShell> {
   }
 
   void _toast(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _linkKindPlural(String kind) {
@@ -2955,61 +2992,384 @@ class _VaultShellState extends State<VaultShell> {
     );
   }
 
-  Widget _expiringPage(BuildContext context) {
+  Widget _remindersPage(BuildContext context) {
     final theme = Theme.of(context);
+    final now = DateTime.now();
+    final reminders = c.reminders;
+    final overdue = reminders.where((r) => !r.done && r.remindAtDate.isBefore(now)).toList()
+      ..sort((a, b) => b.remindAt.compareTo(a.remindAt));
+    final upcoming = reminders.where((r) => !r.done && !r.remindAtDate.isBefore(now)).toList()
+      ..sort((a, b) => a.remindAt.compareTo(b.remindAt));
+    final done = reminders.where((r) => r.done).toList()
+      ..sort((a, b) => b.remindAt.compareTo(a.remindAt));
     final items = c.expiringItems;
+
+    Widget groupHeading(String label, int count) => Padding(
+          padding: const EdgeInsets.only(top: 14, bottom: 2),
+          child: Row(
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(width: 8),
+              Text('$count', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ],
+          ),
+        );
+
+    Widget group(List<VaultReminder> list) => Column(
+          children: [
+            for (var i = 0; i < list.length; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              _reminderTile(context, list[i]),
+            ],
+          ],
+        );
+
     return Padding(
       padding: const EdgeInsets.all(jidarPagePadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _PageHeader(
+          _PageHeader(
             title: 'Reminders',
-            subtitle: 'IDs, cards and secrets expiring or overdue within 30 days in Default Storage.',
+            subtitle: 'A simple personal notebook for things to remember — saved securely in Default Storage.',
+            actions: [
+              FilledButton.icon(
+                key: const Key('new-reminder-button'),
+                onPressed: () => _editReminder(context, null),
+                icon: const Icon(Icons.add_alarm, size: 18),
+                label: const Text('New reminder'),
+              ),
+            ],
           ),
           Expanded(
-            child: items.isEmpty
-                ? const _EmptyState(
-                    icon: Icons.event_available_outlined,
-                    title: 'Nothing expiring in the next 30 days.',
-                    hint: 'Documents and secrets with an expiry date show up here.',
-                  )
-                : ListView.separated(
-                    itemCount: items.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, i) {
-                      final item = items[i];
-                      final overdue = item.daysLeft < 0;
-                      final label = overdue
-                          ? 'Overdue by ${-item.daysLeft} day${item.daysLeft == -1 ? '' : 's'}'
-                          : item.daysLeft == 0
-                              ? 'Expires today'
-                              : 'In ${item.daysLeft} day${item.daysLeft == 1 ? '' : 's'}';
-                      return ListTile(
-                        key: Key('expiring-${item.itemType}-${item.title}'),
-                        leading: _IconBadge(
-                          icon: item.itemType == 'document' ? Icons.badge_outlined : Icons.key_outlined,
+            child: ListView(
+              key: const Key('reminders-list'),
+              padding: const EdgeInsets.only(bottom: 12),
+              children: [
+                if (reminders.isEmpty)
+                  Container(
+                    key: const Key('reminders-empty'),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(jidarRadiusMd),
+                      border: Border.all(color: theme.colorScheme.outlineVariant),
+                    ),
+                    child: Row(
+                      children: [
+                        const _IconBadge(icon: Icons.event_note_outlined),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('No reminders yet.', style: theme.textTheme.titleMedium),
+                              const SizedBox(height: 2),
+                              _mutedText(
+                                theme,
+                                'Tap New reminder to write down what you want to remember and when.',
+                              ),
+                            ],
+                          ),
                         ),
-                        onTap: () => _openStoredItem(context, item.itemType, item.itemId),
-                        title: Text(item.title),
-                        subtitle: _mutedText(
-                          theme,
-                          '${item.itemType == 'document' ? 'Document' : 'Secret'} · expires ${_dateLabel(item.expiry)}',
-                          maxLines: 1,
-                        ),
-                        trailing: Chip(
-                          label: Text(label),
-                          backgroundColor: overdue
-                              ? theme.colorScheme.errorContainer
-                              : (item.daysLeft <= 7 ? theme.colorScheme.tertiaryContainer : null),
-                        ),
-                      );
-                    },
+                      ],
+                    ),
                   ),
+                if (overdue.isNotEmpty) ...[
+                  groupHeading('Overdue', overdue.length),
+                  group(overdue),
+                ],
+                if (upcoming.isNotEmpty) ...[
+                  groupHeading('Upcoming', upcoming.length),
+                  group(upcoming),
+                ],
+                if (done.isNotEmpty) ...[
+                  groupHeading('Done', done.length),
+                  group(done),
+                ],
+                const SizedBox(height: 24),
+                const Divider(height: 1),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(Icons.event_available_outlined, size: 18, color: theme.colorScheme.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Expiring soon',
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                _mutedText(
+                  theme,
+                  'IDs, cards and secrets expiring or overdue within 30 days in Default Storage.',
+                ),
+                const SizedBox(height: 8),
+                if (items.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: _mutedText(
+                      theme,
+                      'Nothing expiring in the next 30 days. Documents and secrets with an expiry date show up here.',
+                    ),
+                  )
+                else
+                  Column(
+                    children: [
+                      for (var i = 0; i < items.length; i++) ...[
+                        if (i > 0) const Divider(height: 1),
+                        _expiringItemTile(context, items[i]),
+                      ],
+                    ],
+                  ),
+              ],
+            ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _expiringItemTile(BuildContext context, ExpiringItem item) {
+    final theme = Theme.of(context);
+    final overdue = item.daysLeft < 0;
+    final label = overdue
+        ? 'Overdue by ${-item.daysLeft} day${item.daysLeft == -1 ? '' : 's'}'
+        : item.daysLeft == 0
+            ? 'Expires today'
+            : 'In ${item.daysLeft} day${item.daysLeft == 1 ? '' : 's'}';
+    return ListTile(
+      key: Key('expiring-${item.itemType}-${item.title}'),
+      leading: _IconBadge(
+        icon: item.itemType == 'document' ? Icons.badge_outlined : Icons.key_outlined,
+      ),
+      onTap: () => _openStoredItem(context, item.itemType, item.itemId),
+      title: Text(item.title),
+      subtitle: _mutedText(
+        theme,
+        '${item.itemType == 'document' ? 'Document' : 'Secret'} · expires ${_dateLabel(item.expiry)}',
+        maxLines: 1,
+      ),
+      trailing: Chip(
+        label: Text(label),
+        backgroundColor: overdue
+            ? theme.colorScheme.errorContainer
+            : (item.daysLeft <= 7 ? theme.colorScheme.tertiaryContainer : null),
+      ),
+    );
+  }
+
+  Widget _reminderTile(BuildContext context, VaultReminder reminder) {
+    final theme = Theme.of(context);
+    final status = _reminderStatusLabel(reminder);
+    final statusColour = reminder.done
+        ? theme.colorScheme.surfaceContainerHighest
+        : (reminder.remindAtDate.isBefore(DateTime.now())
+            ? theme.colorScheme.errorContainer
+            : theme.colorScheme.secondaryContainer);
+    final linked = _reminderLinkLabel(reminder);
+    return ListTile(
+      key: Key('reminder-${reminder.id}'),
+      leading: Checkbox(
+        key: Key('reminder-done-${reminder.id}'),
+        value: reminder.done,
+        onChanged: (value) async {
+          final done = value ?? false;
+          final ok = await _guard(context, () => c.setReminderDone(reminder.id, done));
+          if (ok && context.mounted) {
+            _toast(context, done ? 'Reminder marked as done.' : 'Reminder reopened.');
+          }
+        },
+      ),
+      title: Text(
+        reminder.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: reminder.done
+            ? TextStyle(
+                decoration: TextDecoration.lineThrough,
+                color: theme.colorScheme.onSurfaceVariant,
+              )
+            : null,
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 2),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(_reminderWhenLabel(reminder.remindAtDate), style: theme.textTheme.bodySmall),
+              Container(
+                key: Key('reminder-status-${reminder.id}'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: statusColour,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(status, style: theme.textTheme.labelSmall),
+              ),
+              if (linked != null)
+                Text(
+                  'Linked: $linked',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+            ],
+          ),
+          if (reminder.note.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: _mutedText(theme, reminder.note, maxLines: 2),
+            ),
+        ],
+      ),
+      onTap: () => _editReminder(context, reminder),
+      trailing: PopupMenuButton<String>(
+        key: Key('reminder-menu-${reminder.id}'),
+        tooltip: 'Reminder actions',
+        icon: Icon(Icons.more_horiz, size: 20, color: theme.colorScheme.onSurfaceVariant),
+        onSelected: (action) async {
+          switch (action) {
+            case 'edit':
+              await _editReminder(context, reminder);
+            case 'done':
+              await _guard(context, () => c.setReminderDone(reminder.id, !reminder.done));
+            case 'link':
+              if (reminder.hasLinkedItem) {
+                await _openStoredItem(context, reminder.itemType, reminder.itemId);
+              }
+            case 'delete':
+              final ok = await _guard(context, () => c.deleteReminder(reminder.id));
+              if (ok && context.mounted) _toast(context, 'Reminder deleted.');
+          }
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'edit', child: Text('Edit')),
+          PopupMenuItem(
+            value: 'done',
+            child: Text(reminder.done ? 'Mark as not done' : 'Mark as done'),
+          ),
+          if (reminder.hasLinkedItem)
+            const PopupMenuItem(value: 'link', child: Text('Open linked item')),
+          const PopupMenuItem(value: 'delete', child: Text('Delete')),
+        ],
+      ),
+    );
+  }
+
+  String _reminderStatusLabel(VaultReminder reminder) {
+    if (reminder.done) return 'Done';
+    final now = DateTime.now();
+    final when = reminder.remindAtDate;
+    final diff = when.difference(now);
+    if (diff.isNegative) return 'Overdue';
+    final minutes = diff.inMinutes;
+    if (minutes < 60) return 'Due soon';
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(when.year, when.month, when.day);
+    final days = day.difference(today).inDays;
+    if (days == 0) return 'Today';
+    if (days == 1) return 'Tomorrow';
+    return 'In $days days';
+  }
+
+  String? _reminderLinkLabel(VaultReminder reminder) {
+    if (!reminder.hasLinkedItem) return null;
+    String? title;
+    switch (reminder.itemType) {
+      case 'file':
+        title = c.files.where((f) => f.id == reminder.itemId).firstOrNull?.name;
+      case 'note':
+        final note = c.notes.where((n) => n.id == reminder.itemId).firstOrNull;
+        title = note == null ? null : (note.title.trim().isEmpty ? 'Untitled note' : note.title);
+      case 'document':
+        final doc = c.documents.where((d) => d.id == reminder.itemId).firstOrNull;
+        title = doc == null ? null : (doc.title.trim().isEmpty ? 'Untitled document' : doc.title);
+      case 'secret':
+        final secret = c.secrets.where((s) => s.id == reminder.itemId).firstOrNull;
+        title = secret == null ? null : (secret.title.trim().isEmpty ? 'Untitled secret' : secret.title);
+      case 'link':
+        title = c.links.where((l) => l.id == reminder.itemId).firstOrNull?.displayTitle;
+    }
+    if (title == null) return 'Item no longer available';
+    return '${itemTypeLabel(reminder.itemType)} · $title';
+  }
+
+  List<_ReminderLinkOption> _reminderLinkOptions() {
+    final options = <_ReminderLinkOption>[];
+    for (final f in c.files) {
+      options.add(_ReminderLinkOption('file', f.id, f.name));
+    }
+    for (final n in c.notes) {
+      options.add(_ReminderLinkOption(
+        'note',
+        n.id,
+        'Note · ${n.title.trim().isEmpty ? 'Untitled note' : n.title}',
+      ));
+    }
+    for (final d in c.documents) {
+      options.add(_ReminderLinkOption(
+        'document',
+        d.id,
+        'Document · ${d.title.trim().isEmpty ? 'Untitled document' : d.title}',
+      ));
+    }
+    for (final s in c.secrets) {
+      options.add(_ReminderLinkOption(
+        'secret',
+        s.id,
+        'Secret · ${s.title.trim().isEmpty ? 'Untitled secret' : s.title}',
+      ));
+    }
+    for (final l in c.links) {
+      options.add(_ReminderLinkOption('link', l.id, 'Link · ${l.displayTitle}'));
+    }
+    return options;
+  }
+
+  Future<void> _editReminder(BuildContext context, VaultReminder? existing) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _ReminderDialog(
+        existing: existing,
+        linkOptions: _reminderLinkOptions(),
+        onSave: (draft) async {
+          try {
+            if (existing == null) {
+              await c.createReminder(
+                title: draft.title,
+                note: draft.note,
+                remindAt: draft.remindAt,
+                itemType: draft.itemType,
+                itemId: draft.itemId,
+              );
+            } else {
+              await c.updateReminder(
+                existing.id,
+                title: draft.title,
+                note: draft.note,
+                remindAt: draft.remindAt,
+                itemType: draft.itemType,
+                itemId: draft.itemId,
+                done: existing.done,
+              );
+            }
+            return null;
+          } catch (e) {
+            return c.friendlyError(e);
+          }
+        },
+      ),
+    );
+    if (saved == true && context.mounted) {
+      _toast(context, existing == null ? 'Reminder saved.' : 'Reminder updated.');
+    }
   }
 
   // -------------------------------------------------------------- secrets
@@ -5923,6 +6283,300 @@ class _NoteEditorState extends State<_NoteEditor> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ReminderLinkOption {
+  const _ReminderLinkOption(this.type, this.id, this.label);
+
+  final String type;
+  final String id;
+  final String label;
+
+  String get value => '$type:$id';
+}
+
+class _ReminderDraft {
+  const _ReminderDraft({
+    required this.title,
+    required this.note,
+    required this.remindAt,
+    required this.itemType,
+    required this.itemId,
+  });
+
+  final String title;
+  final String note;
+  final int remindAt;
+  final String itemType;
+  final String itemId;
+}
+
+const _reminderMonths = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+String _reminderDateText(DateTime when) =>
+    '${when.day} ${_reminderMonths[when.month - 1]} ${when.year}';
+
+String _reminderTimeText(DateTime when) =>
+    '${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}';
+
+String _reminderWhenLabel(DateTime when) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(when.year, when.month, when.day);
+  final delta = day.difference(today).inDays;
+  final time = _reminderTimeText(when);
+  if (delta == 0) return 'Today · $time';
+  if (delta == 1) return 'Tomorrow · $time';
+  if (delta == -1) return 'Yesterday · $time';
+  return '${_reminderDateText(when)} · $time';
+}
+
+class _ReminderDialog extends StatefulWidget {
+  const _ReminderDialog({
+    required this.existing,
+    required this.linkOptions,
+    required this.onSave,
+  });
+
+  final VaultReminder? existing;
+  final List<_ReminderLinkOption> linkOptions;
+  final Future<String?> Function(_ReminderDraft draft) onSave;
+
+  @override
+  State<_ReminderDialog> createState() => _ReminderDialogState();
+}
+
+class _ReminderDialogState extends State<_ReminderDialog> {
+  late final TextEditingController _title;
+  late final TextEditingController _note;
+  late DateTime _when;
+  late String _linkValue;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _title = TextEditingController(text: existing?.title ?? '');
+    _note = TextEditingController(text: existing?.note ?? '');
+    if (existing != null) {
+      _when = existing.remindAtDate;
+    } else {
+      final rounded = DateTime.now().add(const Duration(minutes: 5));
+      _when = DateTime(
+        rounded.year,
+        rounded.month,
+        rounded.day,
+        rounded.hour,
+        rounded.minute - (rounded.minute % 5),
+      );
+    }
+    _linkValue = existing != null && existing.hasLinkedItem
+        ? '${existing.itemType}:${existing.itemId}'
+        : '';
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _when,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      helpText: 'Remind me on',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _when = DateTime(picked.year, picked.month, picked.day, _when.hour, _when.minute);
+    });
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_when),
+      helpText: 'Remind me at',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _when = DateTime(_when.year, _when.month, _when.day, picked.hour, picked.minute);
+    });
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = 'Give the reminder a title.');
+      return;
+    }
+    final value = _linkValue;
+    var itemType = '';
+    var itemId = '';
+    if (value.isNotEmpty) {
+      final index = value.indexOf(':');
+      if (index > 0) {
+        itemType = value.substring(0, index);
+        itemId = value.substring(index + 1);
+      }
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await widget.onSave(_ReminderDraft(
+      title: title,
+      note: _note.text.trim(),
+      remindAt: _when.millisecondsSinceEpoch ~/ 1000,
+      itemType: itemType,
+      itemId: itemId,
+    ));
+    if (!mounted) return;
+    if (error != null) {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
+      return;
+    }
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final options = List<_ReminderLinkOption>.from(widget.linkOptions);
+    if (_linkValue.isNotEmpty && !options.any((option) => option.value == _linkValue)) {
+      final index = _linkValue.indexOf(':');
+      final type = index > 0 ? _linkValue.substring(0, index) : '';
+      final id = index > 0 ? _linkValue.substring(index + 1) : '';
+      options.insert(
+        0,
+        _ReminderLinkOption(type, id, '${itemTypeLabel(type)} · linked item unavailable'),
+      );
+    }
+    return AlertDialog(
+      title: Text(widget.existing == null ? 'New reminder' : 'Edit reminder'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                key: const Key('reminder-title'),
+                controller: _title,
+                autofocus: widget.existing == null,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+                onSubmitted: (_) {
+                  _submit();
+                },
+                decoration: const InputDecoration(
+                  labelText: 'What is it about?',
+                  hintText: 'e.g. Renew passport',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('reminder-note'),
+                controller: _note,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Note (optional)',
+                  hintText: 'Anything you want to remember',
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text('When should Jidar remind you?', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('reminder-date'),
+                    onPressed: _pickDate,
+                    icon: const Icon(Icons.calendar_today_outlined, size: 17),
+                    label: Text(_reminderDateText(_when)),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('reminder-time'),
+                    onPressed: _pickTime,
+                    icon: const Icon(Icons.schedule_outlined, size: 17),
+                    label: Text(_reminderTimeText(_when)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                key: const Key('reminder-item-link'),
+                initialValue: _linkValue,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Link to an item (optional)'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('No linked item')),
+                  for (final option in options)
+                    DropdownMenuItem(
+                      value: option.value,
+                      child: Text(option.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _linkValue = value ?? ''),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    _error!,
+                    key: const Key('reminder-error'),
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('reminder-save'),
+          onPressed: _saving ? null : _submit,
+          child: Text(
+            _saving
+                ? 'Saving…'
+                : (widget.existing == null ? 'Save reminder' : 'Save changes'),
+          ),
+        ),
+      ],
     );
   }
 }

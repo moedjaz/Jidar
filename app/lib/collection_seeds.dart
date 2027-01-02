@@ -115,5 +115,6 @@ Future<bool> _collectionIsEmpty(VaultBackend backend, int handle, String collect
   if ((await backend.listTags(handle, collectionId)).isNotEmpty) return false;
   if ((await backend.listFavourites(handle, collectionId)).isNotEmpty) return false;
   if ((await backend.listSmartFolders(handle, collectionId)).isNotEmpty) return false;
+  if ((await backend.listReminders(handle, collectionId)).isNotEmpty) return false;
   return true;
 }
