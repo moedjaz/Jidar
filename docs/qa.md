@@ -78,8 +78,9 @@ cd app && flutter analyze && flutter test
   stopping the stream and engine on close, the honest error state with “Open with default
   player”, temp-copy deletion on close and when no player accepts the file, stream-start
   failures, Link Vault YouTube links opening through `url_launcher` or the Windows shell
-  fallback without a generic error, and Media Foundation first-frame thumbnail generation
-  with poster fallback.
+  fallback without a generic error, Media Foundation first-frame thumbnail generation
+  with poster fallback, and the Windows engine publishing decoded frames through a Flutter
+  texture with its aspect ratio.
 
 ### Windows end-to-end (`app/`)
 
@@ -94,8 +95,10 @@ fetch opt-out, Windows Hello availability, capture protection, Markdown preview,
 folders, recent items, encrypted backup, verification and in-place restore with safety
 copy. They also verify the loopback video stream over real HTTP (full and range reads,
 wrong-token rejection, stop), Media Foundation first-frame thumbnail extraction, and
-in-app playback of a tiny MP4 whose native clock advances from a decrypting stream plus a
-corrupted-video error state with the default-player fallback. A second test drives the
+in-app playback of a tiny MP4 whose native clock advances from a decrypting stream, whose
+decoded frames are non-black and visible in the composited dialog video area (Flutter
+texture widget sized and placed inside the preview pane), plus a corrupted-video error
+state with the default-player fallback. A second test drives the
 offline Link Vault UI against real Rust: add video/playlist/channel/web links, filter
 chips and clearing on add, edit/tag/favourite, favourites removal, refresh-off toast,
 grid delete, restore, purge, and backend checks for tags, favourites, search, missing
@@ -129,7 +132,7 @@ device before release.
 | Keyboard shortcuts | Ctrl+K opens quick open, Ctrl+L locks the vault, Enter/Esc in quick open | covered by widget-level keys only |
 | Dark mode | Every screen and the empty states stay readable, chips use a contrasting foreground | visual check |
 | Coffee ambient effect | Hovering the lockscreen and desktop workspace moves the warm coffee fluid lighting smoothly (the trail lags and settles; no animation at rest); light and dark themes stay readable; Windows “Show animations” off shows the static gradient | widget tests cover shader, pointer response, fallback, contrast and hit testing; visual pass not performed |
-| Video playback | A saved MP4/MOV plays in the preview dialog with working play/pause, seek and audio; the native surface sits inside the dialog and disappears on close | automated state machine only — visual check needed |
+| Video playback | A saved MP4/MOV plays in the preview dialog with working play/pause, seek, audio and visibly moving picture; the surface sits inside the dialog with the right aspect ratio and disappears on close | playback state, frame pixels and surface placement automated; audio and visual smoothness need a manual pass |
 | Video fallback | “Open with default player” decrypts to an app-private temp copy, opens the default player, and leaves no plaintext temp file after closing the dialog or locking | not automated — needs manual pass |
 | Link Vault browser open | Clicking a saved YouTube video link opens the system browser (no error toast or in-app playback attempt) | system browser launch is manual; shell fallback covered by widget tests |
 
