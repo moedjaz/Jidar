@@ -6,6 +6,10 @@
 
 namespace platform_bridge {
 
+// Posted to the running window by a second launch so it restores itself
+// instead of starting another process.
+constexpr UINT kRestoreWindowMessage = WM_APP + 43;
+
 // Registers the `jidar/platform` method channel and session/power listeners.
 void Register(flutter::FlutterEngine* engine, HWND window);
 

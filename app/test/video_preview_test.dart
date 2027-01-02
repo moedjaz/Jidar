@@ -203,6 +203,19 @@ void main() {
     expect(lastRect.width, greaterThan(0));
     expect(lastRect.height, greaterThan(0));
 
+    // Position ticks must not move or repaint the native surface again.
+    final rectCalls = engine.rects.length;
+    for (var i = 1; i <= 5; i++) {
+      engine.emit(VideoPlaybackStatus(
+        phase: VideoPlaybackPhase.playing,
+        position: Duration(seconds: 2 + i),
+        duration: const Duration(seconds: 60),
+      ));
+    }
+    await tester.pumpAndSettle();
+    expect(engine.rects.length, rectCalls);
+    expect(find.text('0:07'), findsOneWidget);
+
     // Pause, resume and replay reach the engine.
     await tester.tap(find.byKey(const Key('video-play-pause')));
     await tester.pump();

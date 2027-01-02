@@ -88,6 +88,14 @@ class ThumbnailService {
   int get cachedByteCount => _cachedBytes;
   int get pendingJobCount => _jobs.length;
 
+  /// Returns a cached thumbnail synchronously without starting any work.
+  Uint8List? peek(String fileId) {
+    if (!_cache.containsKey(fileId)) return null;
+    final bytes = _cache.remove(fileId);
+    _cache[fileId] = bytes;
+    return bytes;
+  }
+
   ThumbnailHandle request(VaultFile file) {
     if (_cache.containsKey(file.id)) {
       final bytes = _cache.remove(file.id);
@@ -183,7 +191,7 @@ class ThumbnailService {
           if (result != null && result.isEmpty) result = null;
         }
       }
-      if (result != null && !loadedFromStore && _stillWanted(job)) {
+      if (result != null && !loadedFromStore) {
         try {
           await persist(job.file.id, result);
         } catch (_) {}
@@ -191,7 +199,7 @@ class ThumbnailService {
     } finally {
       if (_jobs[job.file.id] == job) _jobs.remove(job.file.id);
       final wanted = _stillWanted(job);
-      if (wanted) _cachePut(job.file.id, result);
+      if (result != null || wanted) _cachePut(job.file.id, result);
       final waiters = List<Completer<Uint8List?>>.from(job.waiters);
       job.waiters.clear();
       for (final waiter in waiters) {

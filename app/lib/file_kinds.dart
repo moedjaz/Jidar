@@ -29,6 +29,8 @@ const Set<String> videoExtensions = {
   'mpeg',
   'wmv',
   '3gp',
+  'flv',
+  'ogv',
 };
 
 const Set<String> documentExtensions = {
