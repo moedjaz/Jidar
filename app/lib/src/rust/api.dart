@@ -7,8 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `err`, `fields_to_core`, `next_handle`, `register`, `registry_lock`, `registry`, `session`, `throttled`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `with_session`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `close_sessions_for_vault`, `err`, `fields_to_core`, `next_handle`, `register`, `registry_lock`, `registry`, `restore_backup_in_place_impl`, `session`, `throttled`, `to_bridge_backup_summary`, `to_bridge_collection`, `to_bridge_document`, `to_bridge_file`, `to_bridge_folder`, `to_bridge_global`, `to_bridge_hit`, `to_bridge_link`, `to_bridge_note`, `to_bridge_secret`, `to_bridge_smart`, `to_bridge_tag`, `vault_paths_match`, `with_session`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ApiRestoreSecret`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<bool> vaultExists({required String path}) =>
     RustLib.instance.api.crateApiVaultExists(path: path);
@@ -478,6 +479,36 @@ Future<BridgeBackupSummary> restoreBackupWithRecovery({
 }) => RustLib.instance.api.crateApiRestoreBackupWithRecovery(
   path: path,
   destination: destination,
+  phrase: phrase,
+);
+
+/// Replaces the active vault at `vault_path` with a verified backup in place.
+/// The current session is locked and closed before the directory swap; an
+/// encrypted safety copy of the previous vault is kept beside it. On any error
+/// the original vault is rolled back and stays openable.
+Future<BridgeRestoreResult> restoreBackupInPlace({
+  required BigInt handle,
+  required String vaultPath,
+  required String backupPath,
+  required String passphrase,
+}) => RustLib.instance.api.crateApiRestoreBackupInPlace(
+  handle: handle,
+  vaultPath: vaultPath,
+  backupPath: backupPath,
+  passphrase: passphrase,
+);
+
+/// Replaces the active vault with a backup verified by its 24-word recovery
+/// phrase. See [`restore_backup_in_place`].
+Future<BridgeRestoreResult> restoreBackupInPlaceWithRecovery({
+  required BigInt handle,
+  required String vaultPath,
+  required String backupPath,
+  required String phrase,
+}) => RustLib.instance.api.crateApiRestoreBackupInPlaceWithRecovery(
+  handle: handle,
+  vaultPath: vaultPath,
+  backupPath: backupPath,
   phrase: phrase,
 );
 
@@ -1449,6 +1480,41 @@ class BridgePlaylistEntry {
           runtimeType == other.runtimeType &&
           title == other.title &&
           url == other.url;
+}
+
+class BridgeRestoreResult {
+  final String vaultId;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 entryCount;
+  final PlatformInt64 backupBytes;
+  final String safetyCopy;
+
+  const BridgeRestoreResult({
+    required this.vaultId,
+    required this.createdAt,
+    required this.entryCount,
+    required this.backupBytes,
+    required this.safetyCopy,
+  });
+
+  @override
+  int get hashCode =>
+      vaultId.hashCode ^
+      createdAt.hashCode ^
+      entryCount.hashCode ^
+      backupBytes.hashCode ^
+      safetyCopy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeRestoreResult &&
+          runtimeType == other.runtimeType &&
+          vaultId == other.vaultId &&
+          createdAt == other.createdAt &&
+          entryCount == other.entryCount &&
+          backupBytes == other.backupBytes &&
+          safetyCopy == other.safetyCopy;
 }
 
 class BridgeSearchHit {

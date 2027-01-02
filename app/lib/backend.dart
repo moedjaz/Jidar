@@ -93,14 +93,25 @@ abstract class VaultBackend
   Future<List<Favourite>> listFavourites(int handle, String collectionId);
 }
 
-/// Backup, restore and verify operations. These work on a backup file and the
-/// vault passphrase or recovery phrase, so they do not need an open session.
+/// Backup, restore and verify operations. Verification works on a backup file
+/// and the vault passphrase or recovery phrase; in-place restore also needs the
+/// open session handle so the core can lock and close it before the swap.
 abstract class VaultBackupBackend {
   Future<BackupInfo> createBackup(int handle, String destination);
   Future<BackupSummary> verifyBackup(String path, String passphrase);
   Future<BackupSummary> verifyBackupWithRecovery(String path, String phrase);
-  Future<BackupSummary> restoreBackup(String path, String destination, String passphrase);
-  Future<BackupSummary> restoreBackupWithRecovery(String path, String destination, String phrase);
+  Future<RestoreResult> restoreBackupInPlace(
+    int handle,
+    String vaultPath,
+    String path,
+    String passphrase,
+  );
+  Future<RestoreResult> restoreBackupInPlaceWithRecovery(
+    int handle,
+    String vaultPath,
+    String path,
+    String phrase,
+  );
 }
 
 /// Tag operations for notes.

@@ -29,8 +29,12 @@ Covers, with no UI involved:
   persistence), expiring items, favourites, recently deleted, smart folders, global
   search, recent items, usage accounting.
 - Backup and restore: streaming format v2, MAC over every header field, staged restore,
-  wrong passphrase, truncated and tampered files, pre-release `JIDBKP01` magic rejected
-  with a plain message, size and entry caps.
+  in-place restore with verified encrypted safety copy, staged swap and rollback,
+  interrupted-swap recovery, wrong passphrase, truncated and tampered files, pre-release
+  `JIDBKP01` magic rejected with a plain message, size and entry caps.
+- `tests/restore_in_place.rs`: bridge-level in-place restore locks the session, rejects
+  wrong passphrases/tampered backups without touching the active vault, and leaves a
+  safety copy that opens only with the previous passphrase.
 - Link fetcher: SSRF allowlist for IPv4 and IPv6, redirect re-validation, deadline,
   thumbnail sniffing, local/private URLs blocked at save time.
 - Collections and blobs: delete removes blobs and full-text index entries, same-collection
@@ -60,6 +64,10 @@ cd app && flutter analyze && flutter test
   validation, secret/document search clearing and custom field removal, settings rollback
   and auto-lock persistence, concurrent unlock, native lock dismissing dialogs, smart
   folder errors and collection-load races.
+- `test/restore_backup_test.dart` covers in-place restore from Settings against the fake
+  backend: verify passphrase or recovery phrase, explicit replace confirmation, cancel,
+  wrong-passphrase and swap-failure errors, the unlock-screen notice with the safety copy
+  path, and unlocking the restored vault with the backup passphrase.
 - `test/video_preview_test.dart` covers the video preview dialog: starting a loopback
   decrypting stream, loading/playing/paused/ended states, play/pause/replay, seeking,
   stopping the stream and engine on close, the honest error state with “Open with default
@@ -78,15 +86,15 @@ flutter test integration_test/vault_e2e_test.dart -d windows
 The integration tests run the real Rust core through the Flutter-Rust bridge on Windows:
 onboarding, unlock, collections, file import/export round-trip, note tags, links, link
 fetch opt-out, Windows Hello availability, capture protection, Markdown preview, smart
-folders, recent items, encrypted backup, verification and restore. They also verify the
-loopback video stream over real HTTP (full and range reads, wrong-token rejection, stop),
-Media Foundation first-frame thumbnail extraction, and in-app playback of a tiny MP4
-whose native clock advances from a decrypting stream plus a corrupted-video error state
-with the default-player fallback. A second test drives the offline Link Vault UI against
-real Rust: add video/playlist/channel/web links, filter chips and clearing on add,
-edit/tag/favourite, favourites removal, refresh-off toast, grid delete, restore, purge,
-and backend checks for tags, favourites, search, missing thumbnails, privacy setting and
-delete/purge persistence.
+folders, recent items, encrypted backup, verification and in-place restore with safety
+copy. They also verify the loopback video stream over real HTTP (full and range reads,
+wrong-token rejection, stop), Media Foundation first-frame thumbnail extraction, and
+in-app playback of a tiny MP4 whose native clock advances from a decrypting stream plus a
+corrupted-video error state with the default-player fallback. A second test drives the
+offline Link Vault UI against real Rust: add video/playlist/channel/web links, filter
+chips and clearing on add, edit/tag/favourite, favourites removal, refresh-off toast,
+grid delete, restore, purge, and backend checks for tags, favourites, search, missing
+thumbnails, privacy setting and delete/purge persistence.
 
 ### Android build
 
@@ -109,7 +117,7 @@ device before release.
 | File import dialog | "Import files" opens the native Windows picker, picked files land in the selected collection | not automated — needs manual pass |
 | Save / export dialog | Exporting a file opens the native save dialog with the original file name suggested | not automated — needs manual pass |
 | Drag and drop | Dragging files from Explorer onto the Files view imports them and shows the drop banner; cancelling aborts cleanly | not automated — needs manual pass |
-| Backup / restore dialogs | Save dialog for backup, open dialog for verify, directory picker for restore | not automated — needs manual pass |
+| Backup / restore dialogs | Save dialog for backup, open dialog for verify, passphrase dialog and replace confirmation for in-place restore; the unlock screen shows the safety copy path | not automated — needs manual pass |
 | Windows Hello | Prompt appears before the DPAPI-protected vault secret is used; cancelling fails closed | not automated — needs manual pass |
 | Tray icon | Hide to tray and reopen from the tray; hiding locks the vault | not automated — needs manual pass |
 | Capture protection | Screenshots of the app window are blocked | not automated — needs manual pass |

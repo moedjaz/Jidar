@@ -182,6 +182,22 @@ class BackupSummary {
   final int backupBytes;
 }
 
+class RestoreResult {
+  const RestoreResult({
+    required this.vaultId,
+    required this.createdAt,
+    required this.entryCount,
+    required this.backupBytes,
+    required this.safetyCopy,
+  });
+
+  final String vaultId;
+  final int createdAt;
+  final int entryCount;
+  final int backupBytes;
+  final String safetyCopy;
+}
+
 const List<String> secretKinds = [
   'password',
   'api_key',

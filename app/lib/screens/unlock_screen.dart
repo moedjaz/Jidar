@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models.dart';
 import '../state/vault_controller.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
@@ -125,6 +126,10 @@ class _UnlockScreenState extends State<UnlockScreen> {
                                 ),
                         ),
                       ),
+                      if (controller.restoreNotice != null) ...[
+                        const SizedBox(height: 12),
+                        _RestoreNotice(notice: controller.restoreNotice!),
+                      ],
                       if (controller.error != null) ...[
                         const SizedBox(height: 12),
                         _UnlockError(message: controller.error!),
@@ -395,6 +400,69 @@ class _UnlockError extends StatelessWidget {
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RestoreNotice extends StatelessWidget {
+  const _RestoreNotice({required this.notice});
+
+  final RestoreResult notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    return Container(
+      key: const Key('restore-notice'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.check_circle_outline, size: 18, color: accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Restored — unlock with the passphrase from the backup',
+                  key: const Key('restore-notice-title'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (notice.safetyCopy.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    'Safety copy of your previous vault:',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  SelectableText(
+                    notice.safetyCopy,
+                    key: const Key('restore-safety-copy'),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],

@@ -382,11 +382,38 @@ void main() {
     final summary = await backend.verifyBackup(backupPath, passphrase);
     expect(summary.entryCount, info.entryCount);
 
-    final restoredPath = '${tmp.path}${Platform.pathSeparator}restored';
-    await backend.restoreBackup(backupPath, restoredPath, passphrase);
-    await backend.lock(handle);
+    // Change the active passphrase after the backup was made, then restore the
+    // backup over the active vault in place.
+    const newActivePassphrase = 'jidar-e2e-new-passphrase';
+    await backend.changePassphrase(handle, passphrase, newActivePassphrase);
+    final restoreResult = await backend.restoreBackupInPlace(
+      handle,
+      vaultPath,
+      backupPath,
+      passphrase,
+    );
+    expect(restoreResult.safetyCopy, contains('vault.pre-restore-'));
+    expect(Directory(restoreResult.safetyCopy).existsSync(), isTrue);
+    var closedSessionRejected = false;
+    try {
+      await backend.listCollections(handle);
+    } catch (_) {
+      closedSessionRejected = true;
+    }
+    expect(closedSessionRejected, isTrue);
 
-    final restoredHandle = await backend.unlock(restoredPath, passphrase);
+    final restoredHandle = await backend.unlock(vaultPath, passphrase);
+    final safetyHandle = await backend.unlock(restoreResult.safetyCopy, newActivePassphrase);
+    final safetyCollections = await backend.listCollections(safetyHandle);
+    expect(safetyCollections.any((c) => c.id == collection.id), isTrue);
+    await backend.lock(safetyHandle);
+    var oldPassRejected = false;
+    try {
+      await backend.unlock(vaultPath, newActivePassphrase);
+    } catch (_) {
+      oldPassRejected = true;
+    }
+    expect(oldPassRejected, isTrue);
     final restoredFolders = await backend.listFolders(restoredHandle, collection.id);
     expect(restoredFolders.single.id, folder.id);
     expect(restoredFolders.single.name, 'Insurance');
