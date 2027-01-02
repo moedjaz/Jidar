@@ -708,6 +708,79 @@ class RustVaultBackend implements VaultBackend {
               ))
           .toList();
 
+  VaultReminder _reminder(rust.BridgeReminder r) => VaultReminder(
+        id: r.id,
+        collectionId: r.collectionId,
+        title: r.title,
+        note: r.note,
+        remindAt: r.remindAt,
+        itemType: r.itemType,
+        itemId: r.itemId,
+        done: r.done,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      );
+
+  @override
+  Future<List<VaultReminder>> listReminders(int handle, String collectionId) async =>
+      (await rust.listReminders(handle: _h(handle), collectionId: collectionId))
+          .map(_reminder)
+          .toList();
+
+  @override
+  Future<VaultReminder> createReminder(
+    int handle,
+    String collectionId, {
+    required String title,
+    required String note,
+    required int remindAt,
+    required String itemType,
+    required String itemId,
+  }) async =>
+      _reminder(await rust.createReminder(
+        handle: _h(handle),
+        collectionId: collectionId,
+        title: title,
+        note: note,
+        remindAt: remindAt,
+        itemType: itemType,
+        itemId: itemId,
+      ));
+
+  @override
+  Future<VaultReminder> updateReminder(
+    int handle,
+    String reminderId, {
+    required String title,
+    required String note,
+    required int remindAt,
+    required String itemType,
+    required String itemId,
+    required bool done,
+  }) async =>
+      _reminder(await rust.updateReminder(
+        handle: _h(handle),
+        reminderId: reminderId,
+        title: title,
+        note: note,
+        remindAt: remindAt,
+        itemType: itemType,
+        itemId: itemId,
+        done: done,
+      ));
+
+  @override
+  Future<VaultReminder> setReminderDone(int handle, String reminderId, bool done) async =>
+      _reminder(await rust.setReminderDone(
+        handle: _h(handle),
+        reminderId: reminderId,
+        done: done,
+      ));
+
+  @override
+  Future<void> deleteReminder(int handle, String reminderId) =>
+      rust.deleteReminder(handle: _h(handle), reminderId: reminderId);
+
   VaultLink _link(rust.BridgeLink l) => VaultLink(
         id: l.id,
         collectionId: l.collectionId,

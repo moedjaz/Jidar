@@ -361,6 +361,37 @@ class ExpiringItem {
   final int daysLeft;
 }
 
+/// A personal reminder saved in the vault with an optional linked item.
+class VaultReminder {
+  const VaultReminder({
+    required this.id,
+    required this.collectionId,
+    required this.title,
+    required this.note,
+    required this.remindAt,
+    required this.itemType,
+    required this.itemId,
+    required this.done,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String collectionId;
+  final String title;
+  final String note;
+  final int remindAt;
+  final String itemType;
+  final String itemId;
+  final bool done;
+  final int createdAt;
+  final int updatedAt;
+
+  DateTime get remindAtDate => DateTime.fromMillisecondsSinceEpoch(remindAt * 1000);
+
+  bool get hasLinkedItem => itemType.isNotEmpty && itemId.isNotEmpty;
+}
+
 const List<String> linkKinds = [
   'youtube_video',
   'youtube_playlist',

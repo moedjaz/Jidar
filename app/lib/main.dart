@@ -29,6 +29,7 @@ class JidarApp extends StatefulWidget {
     this.appearanceStore,
     this.documentImagePicker,
     this.backupPicker,
+    this.exportLocationPicker,
   });
 
   final VaultBackend backend;
@@ -36,6 +37,7 @@ class JidarApp extends StatefulWidget {
   final AppearanceStore? appearanceStore;
   final DocumentImagePicker? documentImagePicker;
   final BackupPicker? backupPicker;
+  final ExportLocationPicker? exportLocationPicker;
 
   @override
   State<JidarApp> createState() => _JidarAppState();
@@ -111,6 +113,7 @@ class _JidarAppState extends State<JidarApp> {
       controller: _controller,
       documentImagePicker: widget.documentImagePicker,
       backupPicker: widget.backupPicker,
+      exportLocationPicker: widget.exportLocationPicker,
     );
   }
 }

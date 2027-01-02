@@ -1206,6 +1206,102 @@ pub fn expiring_items(
 }
 
 #[derive(Clone, Debug)]
+pub struct BridgeReminder {
+    pub id: String,
+    pub collection_id: String,
+    pub title: String,
+    pub note: String,
+    pub remind_at: i64,
+    pub item_type: String,
+    pub item_id: String,
+    pub done: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn to_bridge_reminder(r: crate::reminders::Reminder) -> BridgeReminder {
+    BridgeReminder {
+        id: r.id,
+        collection_id: r.collection_id,
+        title: r.title,
+        note: r.note,
+        remind_at: r.remind_at,
+        item_type: r.item_type,
+        item_id: r.item_id,
+        done: r.done,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+    }
+}
+
+pub fn list_reminders(
+    handle: u64,
+    collection_id: String,
+) -> Result<Vec<BridgeReminder>, String> {
+    with_session(handle, |s| s.list_reminders(&collection_id))
+        .map(|list| list.into_iter().map(to_bridge_reminder).collect())
+}
+
+pub fn create_reminder(
+    handle: u64,
+    collection_id: String,
+    title: String,
+    note: String,
+    remind_at: i64,
+    item_type: String,
+    item_id: String,
+) -> Result<BridgeReminder, String> {
+    with_session(handle, |s| {
+        s.create_reminder(
+            &collection_id,
+            &title,
+            &note,
+            remind_at,
+            &item_type,
+            &item_id,
+        )
+    })
+    .map(to_bridge_reminder)
+}
+
+pub fn update_reminder(
+    handle: u64,
+    reminder_id: String,
+    title: String,
+    note: String,
+    remind_at: i64,
+    item_type: String,
+    item_id: String,
+    done: bool,
+) -> Result<BridgeReminder, String> {
+    with_session(handle, |s| {
+        s.update_reminder(
+            &reminder_id,
+            &title,
+            &note,
+            remind_at,
+            &item_type,
+            &item_id,
+            done,
+        )
+    })
+    .map(to_bridge_reminder)
+}
+
+pub fn set_reminder_done(
+    handle: u64,
+    reminder_id: String,
+    done: bool,
+) -> Result<BridgeReminder, String> {
+    with_session(handle, |s| s.set_reminder_done(&reminder_id, done))
+        .map(to_bridge_reminder)
+}
+
+pub fn delete_reminder(handle: u64, reminder_id: String) -> Result<(), String> {
+    with_session(handle, |s| s.delete_reminder(&reminder_id))
+}
+
+#[derive(Clone, Debug)]
 pub struct BridgePlaylistEntry {
     pub title: String,
     pub url: String,

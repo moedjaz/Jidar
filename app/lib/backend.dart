@@ -21,7 +21,7 @@ class VaultVideoStream {
 /// The Dart-facing vault API. Keys live only in the Rust core; a session is an
 /// opaque integer handle and plaintext crosses this boundary only for display.
 abstract class VaultBackend
-    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend, VaultBiometricBackend, VaultThumbnailBackend {
+    implements VaultBackupBackend, VaultTagBackend, VaultSecretBackend, VaultDocumentBackend, VaultLinkBackend, VaultDiscoveryBackend, VaultBiometricBackend, VaultThumbnailBackend, VaultReminderBackend {
   Future<bool> vaultExists(String path);
   Future<String> createVault(String path, String passphrase);
   Future<int> unlock(String path, String passphrase);
@@ -254,6 +254,32 @@ abstract class VaultLinkBackend {
   Future<Uint8List> linkThumbnail(int handle, String linkId);
   Future<String> getSetting(int handle, String key, String defaultValue);
   Future<void> setSetting(int handle, String key, String value);
+}
+
+/// Personal reminders stored encrypted in the vault.
+abstract class VaultReminderBackend {
+  Future<List<VaultReminder>> listReminders(int handle, String collectionId);
+  Future<VaultReminder> createReminder(
+    int handle,
+    String collectionId, {
+    required String title,
+    required String note,
+    required int remindAt,
+    required String itemType,
+    required String itemId,
+  });
+  Future<VaultReminder> updateReminder(
+    int handle,
+    String reminderId, {
+    required String title,
+    required String note,
+    required int remindAt,
+    required String itemType,
+    required String itemId,
+    required bool done,
+  });
+  Future<VaultReminder> setReminderDone(int handle, String reminderId, bool done);
+  Future<void> deleteReminder(int handle, String reminderId);
 }
 
 /// Encrypted display thumbnails stored inside the vault blob store.

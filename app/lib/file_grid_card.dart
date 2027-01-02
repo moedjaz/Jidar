@@ -251,11 +251,13 @@ class FileGridCard extends StatefulWidget {
     required this.file,
     required this.thumbnails,
     this.onTap,
+    this.trailing,
   });
 
   final VaultFile file;
   final ThumbnailService thumbnails;
   final VoidCallback? onTap;
+  final Widget? trailing;
 
   @override
   State<FileGridCard> createState() => _FileGridCardState();
@@ -339,65 +341,72 @@ class _FileGridCardState extends State<FileGridCard> {
             ),
           ],
         ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: widget.onTap,
-            borderRadius: radius,
-            hoverColor: scheme.primary.withValues(alpha: 0.04),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AspectRatio(
-                  aspectRatio: 16 / 10,
-                  child: _buildPreview(context, kind),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            widget.file.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              height: 1.2,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: widget.onTap,
+                borderRadius: radius,
+                hoverColor: scheme.primary.withValues(alpha: 0.04),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 16 / 10,
+                      child: _buildPreview(context, kind),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
                               child: Text(
-                                fileTypeLabel(widget.file),
-                                maxLines: 1,
+                                widget.file.name,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.2,
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              formatBytes(widget.file.sizeBytes),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    fileTypeLabel(widget.file),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  formatBytes(widget.file.sizeBytes),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
+            if (widget.trailing != null)
+              Positioned(top: 6, right: 6, child: widget.trailing!),
+          ],
         ),
       ),
     );
