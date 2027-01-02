@@ -11,9 +11,12 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <new>
+#include <unordered_set>
 
 namespace video_media {
 
@@ -23,6 +26,8 @@ using Microsoft::WRL::ComPtr;
 
 constexpr size_t kMaxVideoThumbnailInputBytes = 64 * 1024 * 1024;
 constexpr UINT kMaxThumbnailDimension = 8192;
+constexpr double kMaxTextureWidth = 1280.0;
+constexpr double kMaxTextureHeight = 720.0;
 constexpr DWORD kFirstVideoStream =
     static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
 const GUID kVideoRenderService = {0x1092a86c, 0xab1a, 0x459a,
@@ -46,16 +51,35 @@ struct PlayerState {
   bool topology_started = false;
   bool pause_when_started = false;
   bool want_paused = false;
-  RECT rect{0, 0, 0, 0};
-  bool rect_valid = false;
+  LONGLONG last_image_ts = -1;
+  int render_width = 0;
+  int render_height = 0;
+  double aspect_ratio = 0.0;
+  int surface_left = 0;
+  int surface_top = 0;
+  int surface_width = 0;
+  int surface_height = 0;
   uint64_t last_emit_tick = 0;
   EventSink sink;
+};
+
+struct TextureSnapshot {
+  std::vector<uint8_t> pixels;
+  FlutterDesktopPixelBuffer buffer{};
 };
 
 PlayerState g_player;
 std::once_flag g_mf_once;
 bool g_mf_ready = false;
 bool g_window_class_registered = false;
+
+std::mutex g_texture_mutex;
+FlutterDesktopTextureRegistrarRef g_texture_registrar = nullptr;
+int64_t g_texture_id = -1;
+std::vector<uint8_t> g_texture_pixels;
+int g_texture_width = 0;
+int g_texture_height = 0;
+bool g_texture_has_frame = false;
 
 std::wstring Utf8ToWide(const std::string& input) {
   if (input.empty()) return std::wstring();
@@ -73,6 +97,125 @@ std::string FormatMediaError(HRESULT hr) {
            "Windows could not play this video (error 0x%08X). The format or codec may be unsupported.",
            static_cast<unsigned int>(hr));
   return std::string(buffer);
+}
+
+void SampleBgra(const uint8_t* data, int width, int height, int stride,
+                double* non_black_ratio, int* distinct_colors) {
+  *non_black_ratio = 0.0;
+  *distinct_colors = 0;
+  if (!data || width <= 0 || height <= 0 || stride < width * 4) return;
+  const int step_x = (std::max)(1, width / 40);
+  const int step_y = (std::max)(1, height / 40);
+  std::unordered_set<uint32_t> colors;
+  int samples = 0;
+  int non_black = 0;
+  for (int y = 0; y < height; y += step_y) {
+    for (int x = 0; x < width; x += step_x) {
+      const uint8_t* px = data + static_cast<size_t>(y) * stride +
+                          static_cast<size_t>(x) * 4;
+      const uint32_t rgb = (static_cast<uint32_t>(px[2]) << 16) |
+                           (static_cast<uint32_t>(px[1]) << 8) | px[0];
+      ++samples;
+      if (rgb != 0) ++non_black;
+      colors.insert(rgb);
+    }
+  }
+  *non_black_ratio =
+      samples > 0 ? static_cast<double>(non_black) / samples : 0.0;
+  *distinct_colors = static_cast<int>(colors.size());
+}
+
+void ReleaseSnapshot(void* context) {
+  delete static_cast<TextureSnapshot*>(context);
+}
+
+const FlutterDesktopPixelBuffer* CopyPixelBuffer(size_t width, size_t height,
+                                                 void* user_data) {
+  (void)width;
+  (void)height;
+  (void)user_data;
+  std::lock_guard<std::mutex> lock(g_texture_mutex);
+  if (!g_texture_has_frame || g_texture_width <= 0 || g_texture_height <= 0) {
+    return nullptr;
+  }
+  auto* snapshot = new (std::nothrow) TextureSnapshot();
+  if (!snapshot) return nullptr;
+  snapshot->pixels = g_texture_pixels;
+  snapshot->buffer.buffer = snapshot->pixels.data();
+  snapshot->buffer.width = static_cast<size_t>(g_texture_width);
+  snapshot->buffer.height = static_cast<size_t>(g_texture_height);
+  snapshot->buffer.release_callback = &ReleaseSnapshot;
+  snapshot->buffer.release_context = snapshot;
+  return &snapshot->buffer;
+}
+
+void ClearPublishedFrame() {
+  std::lock_guard<std::mutex> lock(g_texture_mutex);
+  g_texture_pixels.clear();
+  g_texture_width = 0;
+  g_texture_height = 0;
+  g_texture_has_frame = false;
+}
+
+void MarkTextureFrameAvailable() {
+  if (g_texture_registrar && g_texture_id >= 0) {
+    FlutterDesktopTextureRegistrarMarkExternalTextureFrameAvailable(
+        g_texture_registrar, g_texture_id);
+  }
+}
+
+void PublishCurrentImage(const BITMAPINFOHEADER& bih, const BYTE* dib,
+                         DWORD cb, LONGLONG ts) {
+  const int width = bih.biWidth;
+  const int height = bih.biHeight < 0 ? -bih.biHeight : bih.biHeight;
+  const int bytes_per_pixel = bih.biBitCount / 8;
+  if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return;
+  if (bih.biBitCount != 24 && bih.biBitCount != 32) return;
+  const size_t source_stride =
+      (static_cast<size_t>(width) * bytes_per_pixel + 3) & ~static_cast<size_t>(3);
+  if (source_stride * static_cast<size_t>(height) > cb) return;
+  std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
+  const bool bottom_up = bih.biHeight > 0;
+  for (int y = 0; y < height; ++y) {
+    const int source_y = bottom_up ? height - 1 - y : y;
+    const uint8_t* source = dib + source_stride * static_cast<size_t>(source_y);
+    uint8_t* destination = pixels.data() + static_cast<size_t>(y) * width * 4;
+    for (int x = 0; x < width; ++x) {
+      destination[x * 4 + 0] = source[x * bytes_per_pixel + 0];
+      destination[x * 4 + 1] = source[x * bytes_per_pixel + 1];
+      destination[x * 4 + 2] = source[x * bytes_per_pixel + 2];
+      destination[x * 4 + 3] = 0xFF;
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_texture_mutex);
+    g_texture_pixels.swap(pixels);
+    g_texture_width = width;
+    g_texture_height = height;
+    g_texture_has_frame = true;
+  }
+  g_player.last_image_ts = ts;
+  MarkTextureFrameAvailable();
+}
+
+void CaptureCurrentFrame() {
+  if (!g_player.display) return;
+  BITMAPINFOHEADER bih{};
+  bih.biSize = sizeof(bih);
+  BYTE* dib = nullptr;
+  DWORD cb = 0;
+  LONGLONG ts = 0;
+  const HRESULT hr = g_player.display->GetCurrentImage(&bih, &dib, &cb, &ts);
+  if (FAILED(hr) || !dib) {
+    if (dib) CoTaskMemFree(dib);
+    return;
+  }
+  if (ts == g_player.last_image_ts) {
+    CoTaskMemFree(dib);
+    return;
+  }
+  PublishCurrentImage(bih, dib, cb, ts);
+  CoTaskMemFree(dib);
 }
 
 bool EncodePngFromBgra(const uint8_t* pixels, UINT width, UINT height,
@@ -238,35 +381,6 @@ int64_t CurrentPositionMs() {
   return position;
 }
 
-bool SurfaceVisible() {
-  return g_player.rect_valid &&
-         (g_player.state == "playing" || g_player.state == "paused" ||
-          g_player.state == "ended");
-}
-
-void ApplyRect() {
-  if (!g_player.host) return;
-  if (!g_player.rect_valid) {
-    ShowWindow(g_player.host, SW_HIDE);
-    return;
-  }
-  const int left = g_player.rect.left;
-  const int top = g_player.rect.top;
-  const int width = g_player.rect.right - g_player.rect.left;
-  const int height = g_player.rect.bottom - g_player.rect.top;
-  if (width <= 0 || height <= 0) {
-    ShowWindow(g_player.host, SW_HIDE);
-    return;
-  }
-  const bool visible = SurfaceVisible();
-  const UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER |
-                     (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
-  SetWindowPos(g_player.host, HWND_TOP, left, top, width, height, flags);
-  if (visible && g_player.display) {
-    g_player.display->RepaintVideo();
-  }
-}
-
 void Emit(bool force) {
   if (!g_player.sink) return;
   const uint64_t now = GetTickCount64();
@@ -312,8 +426,17 @@ void ReleaseSession() {
   g_player.topology_started = false;
 }
 
+void ResetFrameState() {
+  ClearPublishedFrame();
+  g_player.last_image_ts = -1;
+  g_player.render_width = 0;
+  g_player.render_height = 0;
+  g_player.aspect_ratio = 0.0;
+}
+
 void StopInternal(bool destroy_host) {
   ReleaseSession();
+  ResetFrameState();
   g_player.state = "idle";
   g_player.error.clear();
   g_player.duration_ms = 0;
@@ -335,7 +458,6 @@ void Fail(HRESULT hr) {
   g_player.error = FormatMediaError(hr);
   g_player.state = "error";
   ReleaseSession();
-  ApplyRect();
   Emit(true);
 }
 
@@ -369,8 +491,38 @@ HWND CreateHostWindow(HWND owner) {
     }
   }
   if (!g_window_class_registered) return nullptr;
-  return CreateWindowExW(0, L"JidarVideoHost", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                         0, 0, 1, 1, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+  return CreateWindowExW(0, L"JidarVideoHost", L"",
+                         WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                         0, 0, 1, 1, owner, nullptr, GetModuleHandleW(nullptr),
+                         nullptr);
+}
+
+/// Resizes the hidden renderer window and places the EVR video inside it at a
+/// bounded resolution. The decoded frame is published as a Flutter texture, so
+/// the renderer window itself is never shown: on Windows the Flutter view's
+/// GPU surface composites above child windows, which hid the old child HWND
+/// video surface (audio played while the picture stayed black).
+void ConfigureRenderSize(int native_width, int native_height) {
+  if (native_width <= 0 || native_height <= 0) return;
+  const double scale = (std::min)(
+      1.0, (std::min)(kMaxTextureWidth / native_width,
+                      kMaxTextureHeight / native_height));
+  const int width = (std::max)(2, static_cast<int>(lround(native_width * scale)));
+  const int height = (std::max)(2, static_cast<int>(lround(native_height * scale)));
+  g_player.render_width = width;
+  g_player.render_height = height;
+  g_player.aspect_ratio =
+      static_cast<double>(native_width) / static_cast<double>(native_height);
+  if (g_player.host) {
+    SetWindowPos(g_player.host, nullptr, 0, 0, width, height,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+  }
+  if (g_player.display) {
+    RECT destination{0, 0, width, height};
+    g_player.display->SetAspectRatioMode(MFVideoARMode_PreservePicture);
+    g_player.display->SetVideoPosition(nullptr, &destination);
+    g_player.display->RepaintVideo();
+  }
 }
 
 bool AddStreamOutput(IMFTopology* topology, IMFStreamDescriptor* descriptor,
@@ -435,6 +587,22 @@ std::vector<uint8_t> ExtractVideoThumbnailPng(const std::vector<uint8_t>& input)
 
 void SetEventSink(EventSink sink) { g_player.sink = std::move(sink); }
 
+void SetTextureRegistrar(FlutterDesktopTextureRegistrarRef registrar) {
+  g_texture_registrar = registrar;
+}
+
+int64_t EnsureTexture() {
+  if (g_texture_id >= 0) return g_texture_id;
+  if (!g_texture_registrar) return -1;
+  FlutterDesktopTextureInfo info{};
+  info.type = kFlutterDesktopPixelBufferTexture;
+  info.pixel_buffer_config.callback = &CopyPixelBuffer;
+  info.pixel_buffer_config.user_data = nullptr;
+  g_texture_id = FlutterDesktopTextureRegistrarRegisterExternalTexture(
+      g_texture_registrar, &info);
+  return g_texture_id;
+}
+
 bool Open(HWND owner, const std::string& url, std::string* error) {
   if (url.rfind("http://127.0.0.1:", 0) != 0) {
     if (error) *error = "Video streams must use a loopback URL.";
@@ -445,6 +613,11 @@ bool Open(HWND owner, const std::string& url, std::string* error) {
     return false;
   }
   ReleaseSession();
+  ResetFrameState();
+  g_player.surface_left = 0;
+  g_player.surface_top = 0;
+  g_player.surface_width = 0;
+  g_player.surface_height = 0;
   g_player.state = "idle";
   g_player.error.clear();
   g_player.duration_ms = 0;
@@ -464,6 +637,8 @@ bool Open(HWND owner, const std::string& url, std::string* error) {
     if (error) *error = "Could not create the video surface.";
     return false;
   }
+  ShowWindow(g_player.host, SW_HIDE);
+  EnsureTexture();
 
   ComPtr<IMFSourceResolver> resolver;
   HRESULT hr = MFCreateSourceResolver(&resolver);
@@ -576,25 +751,16 @@ bool Open(HWND owner, const std::string& url, std::string* error) {
     ReleaseSession();
     return false;
   }
-  // Keep the native surface hidden while opening; it is shown once playback
-  // starts and the Flutter side has reported the video rectangle.
-  ShowWindow(g_player.host, SW_HIDE);
   g_player.state = "opening";
   Emit(true);
   return true;
 }
 
 void SetRect(int left, int top, int width, int height) {
-  if (width <= 0 || height <= 0) {
-    g_player.rect_valid = false;
-  } else {
-    g_player.rect.left = (std::max)(0, left);
-    g_player.rect.top = (std::max)(0, top);
-    g_player.rect.right = g_player.rect.left + width;
-    g_player.rect.bottom = g_player.rect.top + height;
-    g_player.rect_valid = true;
-  }
-  ApplyRect();
+  g_player.surface_left = left;
+  g_player.surface_top = top;
+  g_player.surface_width = width > 0 ? width : 0;
+  g_player.surface_height = height > 0 ? height : 0;
 }
 
 bool Play(std::string* error) {
@@ -665,6 +831,7 @@ bool Seek(int64_t position_ms, std::string* error) {
     position_ms = g_player.duration_ms;
   }
   g_player.last_seek_ms = position_ms;
+  g_player.last_image_ts = -1;
   const bool keep_paused =
       g_player.want_paused || g_player.state == "paused" || g_player.state == "ended";
   g_player.want_paused = keep_paused;
@@ -703,7 +870,15 @@ void Pump() {
           MFGetService(g_player.session.Get(), kVideoRenderService,
                        IID_PPV_ARGS(&g_player.display));
           if (g_player.display) {
-            g_player.display->SetAspectRatioMode(MFVideoARMode_PreservePicture);
+            SIZE native_size{0, 0};
+            SIZE aspect_size{0, 0};
+            if (SUCCEEDED(g_player.display->GetNativeVideoSize(
+                    &native_size, &aspect_size)) &&
+                native_size.cx > 0 && native_size.cy > 0) {
+              ConfigureRenderSize(native_size.cx, native_size.cy);
+            } else {
+              ConfigureRenderSize(640, 360);
+            }
           }
           StartAt(0);
         }
@@ -717,7 +892,6 @@ void Pump() {
           g_player.session->Pause();
         }
         g_player.last_seek_ms = 0;
-        ApplyRect();
         break;
       case MESessionPaused:
         g_player.state = "paused";
@@ -738,11 +912,108 @@ void Pump() {
         break;
     }
   }
+  if (g_player.state == "playing" || g_player.state == "paused" ||
+      g_player.state == "ended") {
+    CaptureCurrentFrame();
+  }
   Emit(false);
+}
+
+double AspectRatio() { return g_player.aspect_ratio; }
+
+Diagnostics GetDiagnostics() {
+  Diagnostics diagnostics;
+  diagnostics.texture_id = g_texture_id;
+  diagnostics.render_width = g_player.render_width;
+  diagnostics.render_height = g_player.render_height;
+  diagnostics.aspect_ratio = g_player.aspect_ratio;
+  diagnostics.surface_rect_valid =
+      g_player.surface_width > 0 && g_player.surface_height > 0;
+  diagnostics.surface_width = g_player.surface_width;
+  diagnostics.surface_height = g_player.surface_height;
+  {
+    std::lock_guard<std::mutex> lock(g_texture_mutex);
+    diagnostics.has_frame = g_texture_has_frame;
+    diagnostics.frame_width = g_texture_width;
+    diagnostics.frame_height = g_texture_height;
+    if (g_texture_has_frame && g_texture_width > 0 && g_texture_height > 0) {
+      SampleBgra(g_texture_pixels.data(), g_texture_width, g_texture_height,
+                 g_texture_width * 4, &diagnostics.frame_non_black_ratio,
+                 &diagnostics.frame_distinct_colors);
+    }
+  }
+  if (!g_player.owner) return diagnostics;
+  DWORD affinity = 0;
+  if (GetWindowDisplayAffinity(g_player.owner, &affinity)) {
+    diagnostics.capture_protected = affinity != 0;
+  }
+  if (diagnostics.capture_protected || !diagnostics.surface_rect_valid) {
+    return diagnostics;
+  }
+  if (!IsWindowVisible(g_player.owner)) return diagnostics;
+  RECT window_rect{};
+  if (!GetWindowRect(g_player.owner, &window_rect)) return diagnostics;
+  const int window_width = window_rect.right - window_rect.left;
+  const int window_height = window_rect.bottom - window_rect.top;
+  if (window_width <= 0 || window_height <= 0 || window_width > 8192 ||
+      window_height > 8192) {
+    return diagnostics;
+  }
+  POINT client_origin{0, 0};
+  if (!ClientToScreen(g_player.owner, &client_origin)) return diagnostics;
+  const int surface_x =
+      client_origin.x + g_player.surface_left - window_rect.left;
+  const int surface_y =
+      client_origin.y + g_player.surface_top - window_rect.top;
+  const int surface_width = g_player.surface_width;
+  const int surface_height = g_player.surface_height;
+
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = window_width;
+  info.bmiHeader.biHeight = -window_height;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HDC screen_dc = GetDC(nullptr);
+  HDC memory_dc = CreateCompatibleDC(screen_dc);
+  HBITMAP bitmap =
+      CreateDIBSection(memory_dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (memory_dc && bitmap && bits) {
+    HGDIOBJ previous = SelectObject(memory_dc, bitmap);
+    const BOOL printed = PrintWindow(g_player.owner, memory_dc, 2);
+    if (printed) {
+      const int left = (std::max)(0, surface_x);
+      const int top = (std::max)(0, surface_y);
+      const int right = (std::min)(window_width, surface_x + surface_width);
+      const int bottom = (std::min)(window_height, surface_y + surface_height);
+      if (right > left && bottom > top) {
+        const uint8_t* pixels = static_cast<const uint8_t*>(bits) +
+                                static_cast<size_t>(top) * window_width * 4 +
+                                static_cast<size_t>(left) * 4;
+        diagnostics.captured = true;
+        SampleBgra(pixels, right - left, bottom - top, window_width * 4,
+                   &diagnostics.captured_non_black_ratio,
+                   &diagnostics.captured_distinct_colors);
+      }
+    }
+    SelectObject(memory_dc, previous);
+  }
+  if (bitmap) DeleteObject(bitmap);
+  if (memory_dc) DeleteDC(memory_dc);
+  if (screen_dc) ReleaseDC(nullptr, screen_dc);
+  return diagnostics;
 }
 
 void Shutdown() {
   StopInternal(true);
+  if (g_texture_registrar && g_texture_id >= 0) {
+    FlutterDesktopTextureRegistrarUnregisterExternalTexture(
+        g_texture_registrar, g_texture_id, nullptr, nullptr);
+    g_texture_id = -1;
+  }
+  g_texture_registrar = nullptr;
   g_player.sink = nullptr;
   if (g_mf_ready) {
     MFShutdown();

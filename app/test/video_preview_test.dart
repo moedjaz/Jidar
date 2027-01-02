@@ -430,6 +430,84 @@ void main() {
     expect(await generateFileThumbnail(file, Uint8List.fromList([1, 2, 3])), isNull);
   });
 
+  testWidgets('Windows video engine shows decoded frames in a Flutter texture', (tester) async {
+    if (!Platform.isWindows) return;
+    debugOverrideVideoEngineFactory(null);
+    final calls = <MethodCall>[];
+    const codec = StandardMethodCodec();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('jidar/video'), (call) async {
+      calls.add(call);
+      if (call.method == 'videoGetTextureId') return 7;
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('jidar/video'), null);
+    });
+
+    final engine = createPlatformVideoEngine();
+    final statuses = <VideoPlaybackStatus>[];
+    final subscription = engine.statuses.listen(statuses.add);
+    addTearDown(subscription.cancel);
+
+    late StateSetter rebuild;
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: StatefulBuilder(builder: (context, setState) {
+        rebuild = setState;
+        return engine.buildSurface(context);
+      }),
+    ));
+    expect(find.byKey(const Key('video-surface')), findsNothing);
+    expect(engine.aspectRatio, isNull);
+
+    await engine.open(
+      const VaultVideoStream(
+        id: 'stream-1',
+        url: 'http://127.0.0.1:4321/video/stream-1',
+        mimeType: 'video/mp4',
+        sizeBytes: 4096,
+      ),
+      fileName: 'clip.mp4',
+    );
+    expect(
+      calls.map((call) => call.method).toList(),
+      containsAllInOrder(['videoGetTextureId', 'videoOpen']),
+    );
+    expect((calls[1].arguments as Map)['url'], 'http://127.0.0.1:4321/video/stream-1');
+
+    rebuild(() {});
+    await tester.pump();
+    expect(find.byKey(const Key('video-surface')), findsOneWidget);
+    final texture = tester.widget<Texture>(find.byKey(const Key('video-surface')));
+    expect(texture.textureId, 7);
+
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+      'jidar/video',
+      codec.encodeMethodCall(const MethodCall('videoEvent', {
+        'state': 'playing',
+        'positionMs': 120,
+        'durationMs': 2000,
+        'error': '',
+        'aspectRatio': 1.5,
+      })),
+      (_) {},
+    );
+    await tester.pump();
+    expect(statuses.last.phase, VideoPlaybackPhase.playing);
+    expect(statuses.last.position, const Duration(milliseconds: 120));
+    expect(engine.aspectRatio, 1.5);
+
+    await engine.setViewRect(const Rect.fromLTWH(12, 24, 640, 360));
+    expect(calls.last.method, 'videoSetRect');
+    expect(calls.last.arguments, {'left': 12, 'top': 24, 'width': 640, 'height': 360});
+
+    await engine.dispose();
+    expect(calls.last.method, 'videoStop');
+  });
+
   test('VideoTempFiles removes decrypted temp copies on cleanup', () async {
     final tempDir = Directory.systemTemp.createTempSync('jidar-video-temp-');
     addTearDown(() => tempDir.deleteSync(recursive: true));
