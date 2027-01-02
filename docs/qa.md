@@ -68,6 +68,11 @@ cd app && flutter analyze && flutter test
   backend: verify passphrase or recovery phrase, explicit replace confirmation, cancel,
   wrong-passphrase and swap-failure errors, the unlock-screen notice with the safety copy
   path, and unlocking the restored vault with the backup passphrase.
+- `test/coffee_ambient_test.dart` covers the cursor-reactive coffee ambient effect: shader
+  render plus pointer wake and idle settle, rendered pixel response to hover, warm palette and
+  AA text contrast of the subtle in-app palette, static fallback when disabled or when reduced
+  motion is requested, controls above the backdrop staying tappable and typeable, and the
+  lockscreen, desktop workspace and narrow empty-state integrations.
 - `test/video_preview_test.dart` covers the video preview dialog: starting a loopback
   decrypting stream, loading/playing/paused/ended states, play/pause/replay, seeking,
   stopping the stream and engine on close, the honest error state with “Open with default
@@ -126,6 +131,7 @@ device before release.
 | Capture protection | Screenshots of the app window are blocked | not automated — needs manual pass |
 | Keyboard shortcuts | Ctrl+K opens quick open, Ctrl+L locks the vault, Enter/Esc in quick open | covered by widget-level keys only |
 | Dark mode | Every screen and the empty states stay readable, chips use a contrasting foreground | visual check |
+| Coffee ambient effect | Hovering the lockscreen and desktop workspace moves the warm coffee fluid lighting smoothly (the trail lags and settles; no animation at rest); light and dark themes stay readable; Windows “Show animations” off shows the static gradient | widget tests cover shader, pointer response, fallback, contrast and hit testing; visual pass not performed |
 | Video playback | A saved MP4/MOV plays in the preview dialog with working play/pause, seek, audio and visibly moving picture; the surface sits inside the dialog with the right aspect ratio and disappears on close | playback state, frame pixels and surface placement automated; audio and visual smoothness need a manual pass |
 | Video fallback | “Open with default player” decrypts to an app-private temp copy, opens the default player, and leaves no plaintext temp file after closing the dialog or locking | not automated — needs manual pass |
 | Link Vault browser open | Clicking a saved YouTube video link opens the system browser (no error toast or in-app playback attempt) | system browser launch is manual; shell fallback covered by widget tests |
@@ -147,6 +153,7 @@ step-by-step on-device checklist live in [android-qa.md](android-qa.md).
 | Release signing | Release build signs with the keystore from `android/key.properties` | not verified — pending |
 | Video playback | A saved MP4/MKV plays in the preview dialog via ExoPlayer from the loopback decrypting stream (cleartext only for 127.0.0.1); seek and close work | not verified — pending device pass |
 | Video fallback | “Open with default player” opens a default video app through FileProvider and removes the cache temp copy on close/lock | not verified — pending device pass |
+| Coffee ambient effect | Touch-dragging the lockscreen and empty states moves the coffee fluid; “Remove animations” shows the static gradient; scrolling lists stays smooth | not verified — pending device pass |
 
 ## Ground rules
 
