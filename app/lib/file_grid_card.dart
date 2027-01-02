@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'file_kinds.dart';
 import 'file_thumbnails.dart';
 import 'models.dart';
 
@@ -30,30 +31,20 @@ String _extensionOf(String name) {
 
 FileVisualKind visualKindFor(VaultFile file) {
   final ext = _extensionOf(file.name);
+  final mime = file.mimeType.toLowerCase();
+  if (ext == 'heic' ||
+      ext == 'heif' ||
+      mime.startsWith('image/heic') ||
+      mime.startsWith('image/heif')) {
+    return FileVisualKind.heic;
+  }
+  if (photoExtensions.contains(ext) || mime.startsWith('image/')) {
+    return FileVisualKind.image;
+  }
+  if (videoExtensions.contains(ext) || mime.startsWith('video/')) {
+    return FileVisualKind.video;
+  }
   switch (ext) {
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'gif':
-    case 'webp':
-    case 'bmp':
-    case 'tif':
-    case 'tiff':
-      return FileVisualKind.image;
-    case 'heic':
-    case 'heif':
-      return FileVisualKind.heic;
-    case 'mp4':
-    case 'mov':
-    case 'm4v':
-    case 'webm':
-    case 'mkv':
-    case 'avi':
-    case 'wmv':
-    case 'flv':
-    case '3gp':
-    case 'ogv':
-      return FileVisualKind.video;
     case 'pdf':
       return FileVisualKind.pdf;
     case 'doc':
@@ -119,12 +110,6 @@ FileVisualKind visualKindFor(VaultFile file) {
     case 'css':
       return FileVisualKind.code;
   }
-  final mime = file.mimeType.toLowerCase();
-  if (mime.startsWith('image/heic') || mime.startsWith('image/heif')) {
-    return FileVisualKind.heic;
-  }
-  if (mime.startsWith('image/')) return FileVisualKind.image;
-  if (mime.startsWith('video/')) return FileVisualKind.video;
   if (mime == 'application/pdf') return FileVisualKind.pdf;
   if (mime.startsWith('audio/')) return FileVisualKind.audio;
   if (mime.startsWith('text/')) return FileVisualKind.text;
@@ -266,6 +251,7 @@ class FileGridCard extends StatefulWidget {
 class _FileGridCardState extends State<FileGridCard> {
   ThumbnailHandle? _handle;
   Uint8List? _thumbnail;
+  String? _thumbnailFileId;
   bool _hovered = false;
 
   @override
@@ -292,14 +278,26 @@ class _FileGridCardState extends State<FileGridCard> {
   }
 
   void _loadThumbnail() {
+    final fileId = widget.file.id;
     _handle?.cancel();
     _handle = null;
-    _thumbnail = null;
-    if (!thumbnailEligible(widget.file)) return;
+    if (!thumbnailEligible(widget.file)) {
+      _thumbnail = null;
+      _thumbnailFileId = fileId;
+      return;
+    }
+    final cached = widget.thumbnails.peek(fileId);
+    if (cached != null) {
+      _thumbnail = cached;
+    } else if (_thumbnailFileId != fileId) {
+      _thumbnail = null;
+    }
+    _thumbnailFileId = fileId;
     final handle = widget.thumbnails.request(widget.file);
     _handle = handle;
     handle.future.then((bytes) {
       if (!mounted || _handle != handle) return;
+      if (bytes == null && _thumbnail != null) return;
       setState(() {
         _thumbnail = bytes;
       });

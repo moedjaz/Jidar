@@ -47,6 +47,8 @@ class JidarApp extends StatefulWidget {
 
 class _JidarAppState extends State<JidarApp> {
   late final VaultController _controller;
+  late final ThemeData _lightTheme = buildJidarTheme(Brightness.light);
+  late final ThemeData _darkTheme = buildJidarTheme(Brightness.dark);
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   bool _wasUnlocked = false;
 
@@ -87,8 +89,8 @@ class _JidarAppState extends State<JidarApp> {
           title: 'Jidar',
           debugShowCheckedModeBanner: false,
           navigatorKey: _navigatorKey,
-          theme: buildJidarTheme(Brightness.light),
-          darkTheme: buildJidarTheme(Brightness.dark),
+          theme: _lightTheme,
+          darkTheme: _darkTheme,
           themeMode: _controller.appearance,
           builder: (context, child) => Listener(
             behavior: HitTestBehavior.translucent,

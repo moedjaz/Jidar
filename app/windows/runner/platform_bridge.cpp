@@ -40,6 +40,8 @@ namespace WSCrypto = winrt::Windows::Security::Cryptography;
 constexpr UINT kTrayMessage = WM_APP + 42;
 constexpr UINT kCompleteMessage = WM_APP + 41;
 constexpr UINT_PTR kVideoTimerId = 0x4A56;
+constexpr UINT_PTR kTrayCleanupTimerId = 0x4A57;
+constexpr UINT kTrayCleanupDelayMs = 12000;
 constexpr wchar_t kHelloFile[] = L"winhello.dat";
 constexpr size_t kMaxVaultPathLength = 1024;
 constexpr size_t kMaxImageInputBytes = 64 * 1024 * 1024;
@@ -51,6 +53,8 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> g_video_channel
 std::atomic<HWND> g_window{nullptr};
 bool g_tray_added = false;
 bool g_tray_enabled = false;
+bool g_temp_tray_icon = false;
+bool g_hide_notice_shown = false;
 std::atomic<int> g_workers{0};
 
 /// Windows Hello credentials are created per vault so two vaults never share one.
@@ -370,22 +374,26 @@ void AddTrayIcon(HWND window) {
 }
 
 void RemoveTrayIcon() {
+  HWND window = g_window.load();
+  if (window) ::KillTimer(window, kTrayCleanupTimerId);
+  g_temp_tray_icon = false;
   if (!g_tray_added) return;
   NOTIFYICONDATAW nid{};
   nid.cbSize = sizeof(nid);
-  nid.hWnd = g_window;
+  nid.hWnd = window;
   nid.uID = 1;
   Shell_NotifyIconW(NIM_DELETE, &nid);
   g_tray_added = false;
 }
 
 void ShowBalloon(const std::string& title, const std::string& body) {
-  if (!g_window) return;
+  HWND window = g_window.load();
+  if (!window) return;
   bool was_added = g_tray_added;
-  AddTrayIcon(g_window);
+  AddTrayIcon(window);
   NOTIFYICONDATAW nid{};
   nid.cbSize = sizeof(nid);
-  nid.hWnd = g_window;
+  nid.hWnd = window;
   nid.uID = 1;
   nid.uFlags = NIF_INFO;
   nid.dwInfoFlags = NIIF_INFO;
@@ -395,7 +403,43 @@ void ShowBalloon(const std::string& title, const std::string& body) {
   wcsncpy_s(nid.szInfo, wide_body.c_str(), _TRUNCATE);
   Shell_NotifyIconW(NIM_MODIFY, &nid);
   if (!was_added && !g_tray_enabled) {
+    // The tray icon only exists while the balloon is visible; it is removed on
+    // timeout/click or after a short delay so it never lingers in the tray.
+    g_temp_tray_icon = true;
+    ::SetTimer(window, kTrayCleanupTimerId, kTrayCleanupDelayMs, nullptr);
+  }
+}
+
+void RestoreWindow(HWND window) {
+  if (!window) return;
+  if (::IsIconic(window)) {
+    ::ShowWindow(window, SW_RESTORE);
+  } else if (!::IsWindowVisible(window)) {
+    ::ShowWindow(window, SW_SHOW);
+  }
+  ::SetForegroundWindow(window);
+}
+
+void ShowTrayMenu(HWND window) {
+  HMENU menu = ::CreatePopupMenu();
+  if (!menu) return;
+  ::AppendMenuW(menu, MF_STRING, 1, L"Open Jidar");
+  ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  ::AppendMenuW(menu, MF_STRING, 2, L"Quit Jidar");
+  POINT pt{};
+  ::GetCursorPos(&pt);
+  ::SetForegroundWindow(window);
+  const int command = ::TrackPopupMenuEx(
+      menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, window,
+      nullptr);
+  ::DestroyMenu(menu);
+  ::PostMessageW(window, WM_NULL, 0, 0);
+  if (command == 1) {
+    RestoreWindow(window);
+  } else if (command == 2) {
+    g_tray_enabled = false;
     RemoveTrayIcon();
+    ::PostMessageW(window, WM_CLOSE, 0, 0);
   }
 }
 
@@ -683,8 +727,11 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
             result->Success();
           } else if (method == "setTrayEnabled") {
             g_tray_enabled = GetBool(map, "enabled");
+            HWND window = g_window.load();
             if (g_tray_enabled) {
-              AddTrayIcon(g_window.load());
+              g_temp_tray_icon = false;
+              if (window) ::KillTimer(window, kTrayCleanupTimerId);
+              AddTrayIcon(window);
             } else {
               RemoveTrayIcon();
             }
@@ -828,9 +875,19 @@ void Register(flutter::FlutterEngine* engine, HWND window) {
 bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
                    LRESULT* result) {
   switch (message) {
+    case kRestoreWindowMessage: {
+      RestoreWindow(window);
+      *result = 0;
+      return true;
+    }
     case WM_TIMER: {
       if (wparam == kVideoTimerId) {
         video_media::Pump();
+        *result = 0;
+        return true;
+      }
+      if (wparam == kTrayCleanupTimerId) {
+        if (g_temp_tray_icon && !g_tray_enabled) RemoveTrayIcon();
         *result = 0;
         return true;
       }
@@ -851,9 +908,27 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
       return true;
     }
     case kTrayMessage: {
-      if (lparam == WM_LBUTTONDBLCLK || lparam == WM_LBUTTONUP) {
-        ShowWindow(window, SW_SHOW);
-        SetForegroundWindow(window);
+      const UINT event = static_cast<UINT>(lparam);
+      if (event == NIN_BALLOONSHOW || event == NIN_BALLOONHIDE ||
+          event == NIN_BALLOONTIMEOUT || event == NIN_BALLOONUSERCLICK) {
+        // Clicking or dismissing a notification is not a request to open the
+        // window; only a tray icon click or a second launch restores it.
+        if (g_temp_tray_icon &&
+            (event == NIN_BALLOONTIMEOUT || event == NIN_BALLOONUSERCLICK)) {
+          RemoveTrayIcon();
+        }
+        *result = 0;
+        return true;
+      }
+      if (event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK) {
+        if (g_tray_enabled) RestoreWindow(window);
+        *result = 0;
+        return true;
+      }
+      if (event == WM_RBUTTONUP || event == WM_CONTEXTMENU) {
+        if (g_tray_enabled) ShowTrayMenu(window);
+        *result = 0;
+        return true;
       }
       *result = 0;
       return true;
@@ -881,11 +956,18 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
         video_media::Stop();
         KillTimer(window, kVideoTimerId);
         ShowWindow(window, SW_HIDE);
+        if (!g_hide_notice_shown) {
+          g_hide_notice_shown = true;
+          ShowBalloon(
+              "Jidar is still running",
+              "Closing hides Jidar in the tray. Right-click its icon to quit.");
+        }
         // Hiding to the tray locks the vault rather than leaving it open.
         SendEvent("trayHidden");
         *result = 0;
         return true;
       }
+      RemoveTrayIcon();
       return false;
     }
     case WM_DESTROY: {
@@ -903,9 +985,10 @@ bool HandleMessage(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
 void Shutdown() {
   video_media::Stop();
   video_media::Shutdown();
-  if (g_window) {
-    KillTimer(g_window, kVideoTimerId);
-    WTSUnRegisterSessionNotification(g_window);
+  if (HWND window = g_window.load()) {
+    KillTimer(window, kVideoTimerId);
+    KillTimer(window, kTrayCleanupTimerId);
+    WTSUnRegisterSessionNotification(window);
   }
   RemoveTrayIcon();
   g_video_channel.reset();

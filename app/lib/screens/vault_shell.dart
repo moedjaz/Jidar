@@ -195,14 +195,17 @@ class _VaultShellState extends State<VaultShell> {
                   child: _sectionContent(context),
                 ),
               );
-        final body = c.activity == null
-            ? content
-            : Column(
-                children: [
-                  _ActivityBanner(label: c.activity!),
-                  Expanded(child: content),
-                ],
-              );
+        // Keep the content slot stable so showing or hiding the activity banner
+        // never rebuilds the page (and its grid cards/thumbnails) from scratch.
+        final body = Column(
+          children: [
+            if (c.activity != null)
+              _ActivityBanner(label: c.activity!)
+            else
+              const SizedBox.shrink(),
+            Expanded(child: content),
+          ],
+        );
         return CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => _quickOpen(context),

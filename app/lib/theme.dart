@@ -220,6 +220,96 @@ class JidarTokens extends ThemeExtension<JidarTokens> {
   }
 
   @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is JidarTokens &&
+        other.workspace == workspace &&
+        other.sidebar == sidebar &&
+        other.sidebarBorder == sidebarBorder &&
+        other.card == card &&
+        other.cardBorder == cardBorder &&
+        other.cardHoverBorder == cardHoverBorder &&
+        other.cardShadow == cardShadow &&
+        other.hoverSurface == hoverSurface &&
+        other.inputFill == inputFill &&
+        other.inputBorder == inputBorder &&
+        other.focusGlow == focusGlow &&
+        other.brandMarkBackground == brandMarkBackground &&
+        other.brandMarkHighlight == brandMarkHighlight &&
+        other.brandMarkForeground == brandMarkForeground &&
+        other.brandRing == brandRing &&
+        other.brandShadow == brandShadow &&
+        other.unlockGradientTop == unlockGradientTop &&
+        other.unlockGradientBottom == unlockGradientBottom &&
+        other.unlockGlow == unlockGlow &&
+        other.unlockGlowWarm == unlockGlowWarm &&
+        other.unlockPanel == unlockPanel &&
+        other.unlockPanelBorder == unlockPanelBorder &&
+        other.unlockPanelShadow == unlockPanelShadow &&
+        other.badgeBackground == badgeBackground &&
+        other.badgeForeground == badgeForeground &&
+        other.pdfPageBackground == pdfPageBackground &&
+        other.pdfMatchText == pdfMatchText &&
+        other.pdfActiveMatchText == pdfActiveMatchText &&
+        other.pdfPageShadow == pdfPageShadow &&
+        other.toastBackground == toastBackground &&
+        other.toastBorder == toastBorder &&
+        other.toastForeground == toastForeground &&
+        other.toastAction == toastAction &&
+        other.tooltipBackground == tooltipBackground &&
+        other.tooltipBorder == tooltipBorder &&
+        other.tooltipForeground == tooltipForeground &&
+        other.keycapBackground == keycapBackground &&
+        other.keycapBorder == keycapBorder &&
+        other.navBarBackground == navBarBackground &&
+        other.navBarBorder == navBarBorder;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+        workspace,
+        sidebar,
+        sidebarBorder,
+        card,
+        cardBorder,
+        cardHoverBorder,
+        cardShadow,
+        hoverSurface,
+        inputFill,
+        inputBorder,
+        focusGlow,
+        brandMarkBackground,
+        brandMarkHighlight,
+        brandMarkForeground,
+        brandRing,
+        brandShadow,
+        unlockGradientTop,
+        unlockGradientBottom,
+        unlockGlow,
+        unlockGlowWarm,
+        unlockPanel,
+        unlockPanelBorder,
+        unlockPanelShadow,
+        badgeBackground,
+        badgeForeground,
+        pdfPageBackground,
+        pdfMatchText,
+        pdfActiveMatchText,
+        pdfPageShadow,
+        toastBackground,
+        toastBorder,
+        toastForeground,
+        toastAction,
+        tooltipBackground,
+        tooltipBorder,
+        tooltipForeground,
+        keycapBackground,
+        keycapBorder,
+        navBarBackground,
+        navBarBorder,
+      ]);
+
+  @override
   JidarTokens lerp(JidarTokens? other, double t) {
     if (other == null) return this;
     Color mix(Color a, Color b) => Color.lerp(a, b, t)!;

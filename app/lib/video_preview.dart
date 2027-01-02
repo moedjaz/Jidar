@@ -387,6 +387,7 @@ class _VaultVideoPreviewState extends State<VaultVideoPreview> {
   bool _externalBusy = false;
   double? _dragMs;
   bool _rectScheduled = false;
+  Rect? _reportedRect;
 
   @override
   void initState() {
@@ -442,7 +443,10 @@ class _VaultVideoPreviewState extends State<VaultVideoPreview> {
 
   void _hideNativeSurface() {
     final engine = _engine;
-    if (engine != null) unawaited(engine.setViewRect(Rect.zero));
+    if (engine == null) return;
+    if (_reportedRect == Rect.zero) return;
+    _reportedRect = Rect.zero;
+    unawaited(engine.setViewRect(Rect.zero));
   }
 
   void _reportRect() {
@@ -451,17 +455,22 @@ class _VaultVideoPreviewState extends State<VaultVideoPreview> {
     final context = _surfaceKey.currentContext;
     final box = context?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize || box.size.isEmpty) {
-      unawaited(engine.setViewRect(Rect.zero));
+      _hideNativeSurface();
       return;
     }
     final origin = box.localToGlobal(Offset.zero);
     final dpr = MediaQuery.of(context!).devicePixelRatio;
-    unawaited(engine.setViewRect(Rect.fromLTWH(
+    final rect = Rect.fromLTWH(
       origin.dx * dpr,
       origin.dy * dpr,
       box.size.width * dpr,
       box.size.height * dpr,
-    )));
+    );
+    // Status ticks fire many times a second while playing; only touch the
+    // native surface when its rectangle actually changed.
+    if (_reportedRect == rect) return;
+    _reportedRect = rect;
+    unawaited(engine.setViewRect(rect));
   }
 
   @override

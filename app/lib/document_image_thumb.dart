@@ -28,6 +28,7 @@ class DocumentImageThumb extends StatefulWidget {
 class _DocumentImageThumbState extends State<DocumentImageThumb> {
   ThumbnailHandle? _handle;
   Uint8List? _thumbnail;
+  String? _thumbnailFileId;
 
   @override
   void initState() {
@@ -53,14 +54,26 @@ class _DocumentImageThumbState extends State<DocumentImageThumb> {
   }
 
   void _load() {
+    final fileId = widget.file.id;
     _handle?.cancel();
     _handle = null;
-    _thumbnail = null;
-    if (!thumbnailEligible(widget.file)) return;
+    if (!thumbnailEligible(widget.file)) {
+      _thumbnail = null;
+      _thumbnailFileId = fileId;
+      return;
+    }
+    final cached = widget.thumbnails.peek(fileId);
+    if (cached != null) {
+      _thumbnail = cached;
+    } else if (_thumbnailFileId != fileId) {
+      _thumbnail = null;
+    }
+    _thumbnailFileId = fileId;
     final handle = widget.thumbnails.request(widget.file);
     _handle = handle;
     handle.future.then((bytes) {
       if (!mounted || _handle != handle) return;
+      if (bytes == null && _thumbnail != null) return;
       setState(() => _thumbnail = bytes);
     });
   }
