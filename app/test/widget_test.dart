@@ -726,7 +726,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.byKey(const Key('about-tile')), findsOneWidget);
-    expect(find.text('Version 0.1.3 — offline-first personal security vault'), findsOneWidget);
+    expect(find.text('Version 0.1.4 — offline-first personal security vault'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('shortcuts-tile')));
     await tester.pumpAndSettle();

@@ -4,6 +4,34 @@ All notable changes to Jidar are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.4] — 2027-01-02
+
+### Fixed
+
+- ID & Cards and Secrets rows/icons now open their entries (also Favourites,
+  Reminders and Smart folders).
+- Vault videos play in-app (Windows Media Foundation, Android ExoPlayer) over
+  a loopback decrypting stream, with an "Open with default player" fallback
+  and temp cleanup; Link Vault links open in the browser; real first-frame
+  video thumbnails.
+- Unlock tagline: "A quiet wall around what matters."
+- Proactive bug fixes: long collection titles, responsive headers, scrollable
+  Collection/Search, shared links kept while locked, duplicate-titled document
+  targeting, corrupt-image fallback, input privacy flags, thumbnail cache lock
+  guard and inline dialog validation.
+
+### Added
+
+- Images stored directly in ID & Cards: direct import, gallery,
+  preview/detach/delete, linked to the entry, hidden from Files listings, and
+  moved/restored with the entry.
+
+### Changed
+
+- Restore from backup now restores in place: passphrase or recovery phrase
+  verified, a safety copy of the current vault kept, rollback on failure, and
+  unlock with the backup's passphrase.
+
 ## [0.1.3] — 2026-12-31
 
 ### Added
