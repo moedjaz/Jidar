@@ -1,1 +1,1 @@
-const String kJidarVersion = '0.1.4';
+const String kJidarVersion = '0.1.5';

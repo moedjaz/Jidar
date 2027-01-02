@@ -88,7 +88,7 @@ cd app/windows/installer
 makensis.exe jidar.nsi
 ```
 
-Output: `app/build/windows/x64/installer/Jidar-Setup-0.1.4.exe`.
+Output: `app/build/windows/x64/installer/Jidar-Setup-0.1.5.exe`.
 It installs per user into `%LOCALAPPDATA%\Programs\Jidar`, creates a Start Menu
 shortcut and an uninstall entry, and never touches the user's vault data.
 
@@ -164,7 +164,7 @@ builds still run; never ship that artifact.
 
 ## Version numbers
 
-- Dart/Flutter version: `app/pubspec.yaml` (`version: 0.1.4+5`).
+- Dart/Flutter version: `app/pubspec.yaml` (`version: 0.1.5+6`).
 - Displayed version in the app: `app/lib/version.dart`.
 - Windows executable metadata: `app/windows/runner/Runner.rc` (comes from the
   Flutter build version).

@@ -4,6 +4,57 @@ All notable changes to Jidar are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.5] — 2027-01-02
+
+### Added
+
+- Windows vault video picture: Media Foundation/EVR now publishes decoded
+  frames into a Flutter texture inside the preview dialog at the correct
+  aspect ratio (capped at 1280×720), with capture protection covering the
+  picture and Android continuing on ExoPlayer.
+- Cursor-reactive coffee ambient effect: a fragment-shader fluid with lagging
+  pointer follow and a deep coffee-brown palette (espresso, dark chocolate,
+  warm brown, near-black) on the lockscreen and onboarding, plus a subtle
+  version in desktop workspace empty areas. Motion stops at rest and falls
+  back to a static gradient when disabled or reduced motion is requested.
+- Encrypted reminders notebook (schema v6): AES-encrypted reminder title/note
+  bound to row AAD, collection scoping, optional linked item and done flag,
+  Upcoming/Overdue/Done groups, edit/open/complete/delete, and due
+  notifications reusing the existing local notification path.
+- Consistent file actions in Documents, Photos and Videos across list and grid
+  view: rename, delete, move to collection/folder, export, favourite, restore
+  and purge; switching sections clears stale folder filters.
+- Creator credit "Made by MoedJaz" in the sidebar, mobile More sheet and
+  lockscreen, opening x.com/moedjaz; lockscreen display typography, a
+  procedural 3D Jidar mark and a scrubbable exploded view.
+
+### Fixed
+
+- Windows launch and tray behaviour: a per-executable single-instance mutex
+  focuses the existing window on a second launch and exits cleanly; tray
+  balloon events no longer open the window; the temporary tray icon is removed
+  on timeout/click; the installer finish page no longer starts Jidar by
+  default and no autostart entries are written.
+- Video section flicker: stable shell layout around the activity banner,
+  synchronous cached thumbnails with previous-thumbnail retention while
+  reloading, completed extractions cached even if a waiter cancels, shared
+  video/photo extension classification, cached theme data and deduplicated
+  video view-rect updates.
+
+### Changed
+
+- Database schema v6 adds the `reminders` table; existing v5 vaults migrate
+  automatically on unlock, and backup/restore includes reminders.
+
+### Known limits
+
+- Windows video audio output and subjective playback smoothness still need a
+  manual device pass; the texture path copies decoded frames through the CPU.
+- Real-device visual checks for the coffee ambient effect (and Android touch
+  performance) remain manual QA items.
+- Reminder notifications are checked on vault load/unlock and after saves;
+  there is no background OS scheduler while Jidar is closed.
+
 ## [0.1.4] — 2027-01-02
 
 ### Fixed
